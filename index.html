@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="信号ナビ" />
+<meta name="theme-color" content="#0f172a" />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+<title>信号予測ナビ（iPhone最適化版）</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+<link href="style.css" rel="stylesheet" />
+</head>
+<body>
+
+<div id="map"></div>
+
+<!-- 上部フローティングHUD -->
+<div id="topHud" onclick="openRouteSheet()">
+  <div class="hud-row">
+    <div id="hudGoal" class="hud-title">目的地: 読込中...</div>
+    <div id="clock" class="hud-clock">--:--:--</div>
+  </div>
+  <div id="hudMain" class="hud-main">ルート計算中...</div>
+  <div id="hudSub" class="hud-sub">事前キャッシュを読み込み中...</div>
+</div>
+
+<!-- 地図タップ選択中の案内バー -->
+<div id="modeBanner">
+  <span id="modeBannerText">地図をタップしてください</span>
+  <button class="btn compact secondary" onclick="setClickMode(null)">キャンセル</button>
+</div>
+
+<!-- 右側フローティング操作ボタン -->
+<div id="fabStack">
+  <button id="fabGps" class="fab" onclick="toggleGPS()">GPS<br>OFF</button>
+  <button id="fabSig" class="fab" onclick="fetchSignalsInView(true, false)">信号<br>取得</button>
+  <button id="fab3d" class="fab on-blue" onclick="toggle3D()">3D</button>
+  <button id="fabWake" class="fab" onclick="toggleWakeLock()">点灯<br>OFF</button>
+</div>
+
+<!-- 下部ボトムシート（4タブ構成） -->
+<div id="sheet" class="state-mid">
+  <div id="sheetHandle" onclick="cycleSheetSize()">
+    <div class="grabber"></div>
+    <div id="handleHint" class="handle-hint">タップでサイズ切替（地図広く / 標準 / 全画面）</div>
+  </div>
+
+  <div class="tabs">
+    <button id="tabBtn-routes" class="tab-btn active" onclick="switchTab('routes')">ルート</button>
+    <button id="tabBtn-watch" class="tab-btn" onclick="switchTab('watch')">ウォッチ(<span id="watchCount">0</span>)</button>
+    <button id="tabBtn-settings" class="tab-btn" onclick="switchTab('settings')">設定・保存</button>
+    <button id="tabBtn-manual" class="tab-btn" onclick="switchTab('manual')">取説</button>
+  </div>
+
+  <div id="sheetBody">
+    <!-- タブ1: ルート -->
+    <div id="pane-routes" class="tab-pane active">
+      <div class="btn-row">
+        <button class="btn secondary compact" style="flex:1;" onclick="swapStartGoal()">現在地 ⇔ 目的地</button>
+        <button class="btn accent compact" style="flex:1;" onclick="refreshRoutesAndSignals()">ルート再計算</button>
+      </div>
+      <div id="routeList"></div>
+    </div>
+
+    <!-- タブ2: ウォッチ -->
+    <div id="pane-watch" class="tab-pane">
+      <div class="card">
+        <h2>
+          <span>★ ウォッチ登録した信号機</span>
+          <button class="btn compact secondary" onclick="clearPinned()">全解除</button>
+        </h2>
+        <div id="pinnedList" class="hint">地図上の丸アイコンをタップして「★ウォッチ登録」すると常時表示されます。</div>
+      </div>
+    </div>
+
+    <!-- タブ3: 設定・保存 -->
+    <div id="pane-settings" class="tab-pane">
+      <div id="statusMsg" class="status-pill">起動中...</div>
+
+      <div class="card">
+        <h2>よく使う場所（自動保存）</h2>
+        <div class="search-box" style="margin-bottom:8px;">
+          <input id="presetNameInput" type="text" placeholder="現在の目的地に名前を付けて保存（例：職場）" />
+          <button class="btn compact green" onclick="saveCurrentGoalAsPreset()">保存</button>
+        </div>
+        <div id="presetList"></div>
+      </div>
+
+      <div class="card">
+        <h2>現在地・目的地の変更</h2>
+        <div class="search-box">
+          <input id="searchInput" type="text" placeholder="施設名・駅名・住所を検索" />
+          <button class="btn compact accent" onclick="searchPlace()">検索</button>
+        </div>
+        <div id="searchResults" class="search-results"></div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button class="btn secondary" onclick="setClickMode('start')">地図で現在地</button>
+          <button class="btn secondary" onclick="setClickMode('goal')">地図で目的地</button>
+        </div>
+        <div class="btn-row" style="margin-top:7px;">
+          <button class="btn secondary" onclick="setClickMode('addSignal')">地図で信号追加</button>
+          <button class="btn accent" onclick="fetchSignalsInView(true, false)">未取得エリア取得</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>当日の混雑倍率 <span id="congVal" style="color:#2563eb;">1.00x（平常）</span></h2>
+        <input id="congSlider" type="range" min="0.7" max="1.8" step="0.05" value="1.0" />
+      </div>
+
+      <div class="card">
+        <h2>保存データ＆高速キャッシュ管理</h2>
+        <div id="saveMeta" class="save-meta" style="margin-bottom:8px;">集計中...</div>
+        <div class="btn-row" style="margin-bottom:7px;">
+          <button class="btn accent" onclick="downloadBackupFile()">ファイルに保存</button>
+          <button class="btn secondary" onclick="triggerImportFile()">ファイルから復元</button>
+        </div>
+        <input id="importFileInput" type="file" accept=".json,application/json" style="display:none;" onchange="handleImportFile(event)" />
+        <div class="btn-row" style="margin-bottom:7px;">
+          <button class="btn secondary compact" style="flex:1;" onclick="copyBackupText()">JSONコピー</button>
+          <button class="btn secondary compact" style="flex:1;" onclick="pasteBackupText()">JSON貼付</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn secondary compact" style="flex:1;" onclick="fetchSignalsInView(true, true)">表示範囲を強制再取得</button>
+          <button class="btn danger compact" style="flex:1;" onclick="clearExtraCache()">追加キャッシュ整理</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- タブ4: 取扱説明書 -->
+    <div id="pane-manual" class="tab-pane">
+      <div id="manualContainer"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="engine.js"></script>
+<script src="storage.js"></script>
+<script src="manual.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
