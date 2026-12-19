@@ -24,7 +24,7 @@
     <div id="clock" class="hud-clock">--:--:--</div>
   </div>
   <div id="hudMain" class="hud-main">ルート計算中...</div>
-  <div id="hudSub" class="hud-sub">事前キャッシュを読み込み中...</div>
+  <div id="hudSub" class="hud-sub">初期化しています...</div>
 </div>
 
 <!-- 地図タップ選択中の案内バー -->
@@ -36,6 +36,7 @@
 <!-- 右側フローティング操作ボタン -->
 <div id="fabStack">
   <button id="fabGps" class="fab" onclick="toggleGPS()">GPS<br>OFF</button>
+  <button id="fabHeading" class="fab" onclick="toggleHeading()">方位<br>北固定</button>
   <button id="fabSig" class="fab" onclick="fetchSignalsInView(true, false)">信号<br>取得</button>
   <button id="fab3d" class="fab on-blue" onclick="toggle3D()">3D</button>
   <button id="fabWake" class="fab" onclick="toggleWakeLock()">点灯<br>OFF</button>
@@ -102,7 +103,7 @@
         </div>
         <div class="btn-row" style="margin-top:7px;">
           <button class="btn secondary" onclick="setClickMode('addSignal')">地図で信号追加</button>
-          <button class="btn accent" onclick="fetchSignalsInView(true, false)">未取得エリア取得</button>
+          <button class="btn accent" onclick="fetchSignalsInView(true, false)">ルート周辺を再取得</button>
         </div>
       </div>
 
@@ -112,7 +113,7 @@
       </div>
 
       <div class="card">
-        <h2>保存データ＆高速キャッシュ管理</h2>
+        <h2>保存データ＆キャッシュ管理</h2>
         <div id="saveMeta" class="save-meta" style="margin-bottom:8px;">集計中...</div>
         <div class="btn-row" style="margin-bottom:7px;">
           <button class="btn accent" onclick="downloadBackupFile()">ファイルに保存</button>
@@ -124,8 +125,8 @@
           <button class="btn secondary compact" style="flex:1;" onclick="pasteBackupText()">JSON貼付</button>
         </div>
         <div class="btn-row">
-          <button class="btn secondary compact" style="flex:1;" onclick="fetchSignalsInView(true, true)">表示範囲を強制再取得</button>
-          <button class="btn danger compact" style="flex:1;" onclick="clearExtraCache()">追加キャッシュ整理</button>
+          <button class="btn secondary compact" style="flex:1;" onclick="fetchSignalsInView(true, true)">ルート周辺を強制再取得</button>
+          <button class="btn danger compact" style="flex:1;" onclick="clearExtraCache()">未補正キャッシュ整理</button>
         </div>
       </div>
     </div>

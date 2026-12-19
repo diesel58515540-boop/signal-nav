@@ -17,22 +17,24 @@
       </ul>
     </div>
     <div class="card manual-sec">
-      <h3>2. 時間帯別・最速ルート再計算</h3>
+      <h3>2. 向いている方向に合わせる（方位ボタン）</h3>
       <ul>
-        <li>「ルート再計算」を押すと、現在の<b>曜日・時間帯の混雑度</b>を自動反映し、標準ルートに加えて<b>左右の迂回ルート候補（最大3本）</b>を自動生成して比較します。</li>
-        <li>さらに「今出発 vs 30秒後・60秒後」の信号待ちも比較し、出発タイミングの目安を表示します。</li>
+        <li>右側の<b>「方位」ボタン</b>をONにすると、iPhoneが向いている方向を地図の上側（ヘディングアップ）に自動で回転します。</li>
+        <li>停車・低速時は電子コンパス、時速10km以上の走行時は車体の磁気影響を避けるためGPSの進行方向を優先します。</li>
+        <li>地図を指で動かすと一時解除され、再度「方位」を押すと復帰します。</li>
       </ul>
     </div>
     <div class="card manual-sec">
-      <h3>3. 信号機の調整手順</h3>
+      <h3>3. 2タップ自動計測（信号の調整手順）</h3>
       <ol>
         <li>地図上の丸アイコンをタップしてポップアップを開きます。</li>
-        <li><b>「定周期」</b>または<b>「半感応（センサー）」</b>を選択します。</li>
-        <li>定周期は青になった瞬間に<b>「今、青になった！」</b>を押すと位相ズレが補正・保存されます。</li>
+        <li>進行方向が青に変わった瞬間に<b>「2タップで周期を自動計測（1回目の青）」</b>を押します。</li>
+        <li>（任意）黄・赤に変わった瞬間に<b>「今、黄/赤」</b>を押すと正確な青時間も記録されます。</li>
+        <li>次に青に変わった瞬間に<b>「2回目の青！（計算して保存）」</b>を押すと周期・青時間・オフセットが自動保存されます。</li>
       </ol>
     </div>
     <div class="manual-warn">
-      <b>安全上の注意：</b>運転中の画面操作・注視は避け、出発前や完全停車中にご利用ください。
+      <b>安全上の注意：</b>運転中の計測・画面操作は危険であり道路交通法違反となります。必ず徒歩での確認、同乗者の操作、または完全停車中に行ってください。
     </div>
   `;
 
@@ -42,6 +44,26 @@
     }[s]));
   }
   function toLngLat(p) { return [p[1], p[0]]; }
+
+  function elapsedSec(fromSec, toSec) {
+    let diff = toSec - fromSec;
+    if (diff < 0) diff += 86400;
+    return diff;
+  }
+
+  function formatArrivalClock(addSec) {
+    const d = new Date(Date.now() + addSec * 1000);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}着`;
+  }
+
+  function lerpAngle(curr, target, alpha) {
+    const diff = ((target - curr + 540) % 360) - 180;
+    return (curr + diff * alpha + 360) % 360;
+  }
+
+  function angleDiff(a, b) {
+    return Math.abs(((b - a + 540) % 360) - 180);
+  }
 
   function ensureManualRendered() {
     const box = document.getElementById("manualContainer");
@@ -70,6 +92,21 @@
     pinnedIds: new Set(),
     manualSignals: [],
     fetchedRouteKeys: {}
+  };
+
+  // 2タップ自動計測状態
+  const measureState = { sigId: null, t1: null, tYellow: null };
+
+  // ヘディングアップ（向いている方向連動）状態
+  const headingState = {
+    enabled: false,
+    listening: false,
+    smoothedHeading: null,
+    lastAppliedHeading: null,
+    lastApplyMs: 0,
+    gpsHeading: null,
+    gpsSpeedMps: 0,
+    lastGpsHeadingMs: 0
   };
 
   const allSignals = new Map();
@@ -145,7 +182,7 @@
 
   function persist() {
     const r = STO.saveState(state, allSignals);
-    if (!r.ok) setStatus("ブラウザ保存容量の上限です。「追加キャッシュ整理」をお試しください");
+    if (!r.ok) setStatus("ブラウザ保存容量の上限です。「未補正キャッシュ整理」をお試しください");
     updateSaveMeta();
   }
 
@@ -189,6 +226,145 @@
     setStatus("目的地を記憶しました。複数ルートと信号機を再計算中...");
     refreshRoutesAndSignals(false);
   });
+
+  // ユーザーが手動で地図をドラッグしたら方位追従を一時解除（Appleマップ同様）
+  map.on("dragstart", e => {
+    if (e.originalEvent && headingState.enabled) {
+      disableHeading(false);
+      setStatus("地図を手動移動したため方位追従を一時停止しました（「方位」で再開）");
+    }
+  });
+
+  // =========================================================
+  // ヘディングアップ（iPhone電子コンパス ＋ GPS進行方向ハイブリッド）
+  // =========================================================
+  function updateHeadingButtonUI() {
+    const btn = document.getElementById("fabHeading");
+    if (!btn) return;
+    if (headingState.enabled) {
+      btn.innerHTML = "方位<br>進行方向";
+      btn.className = "fab on-green";
+      startEl.textContent = "▲ 現在地";
+    } else {
+      btn.innerHTML = "方位<br>北固定";
+      btn.className = "fab";
+      startEl.textContent = "現在地";
+    }
+  }
+
+  function applyHeadingToMap(rawDeg, recenter = false) {
+    if (!headingState.enabled || typeof rawDeg !== "number" || Number.isNaN(rawDeg)) return;
+    const normalized = ((rawDeg % 360) + 360) % 360;
+
+    if (headingState.smoothedHeading === null) {
+      headingState.smoothedHeading = normalized;
+    } else {
+      headingState.smoothedHeading = lerpAngle(headingState.smoothedHeading, normalized, 0.25);
+    }
+
+    const now = Date.now();
+    const movedEnough =
+      headingState.lastAppliedHeading === null ||
+      angleDiff(headingState.lastAppliedHeading, headingState.smoothedHeading) >= 2.0;
+
+    if (!recenter && (now - headingState.lastApplyMs < 140 || !movedEnough)) return;
+
+    headingState.lastApplyMs = now;
+    headingState.lastAppliedHeading = headingState.smoothedHeading;
+
+    const opts = {
+      bearing: headingState.smoothedHeading,
+      pitch: state.is3D ? 48 : 0,
+      duration: 180,
+      easing: t => t
+    };
+    if (recenter) {
+      opts.center = toLngLat(state.currentPos);
+      if (map.getZoom() < 15.2) opts.zoom = 15.6;
+    }
+    map.easeTo(opts);
+  }
+
+  function onDeviceOrientation(ev) {
+    if (!headingState.enabled) return;
+    // 時速10km（2.8m/s）以上で走行中かつ直近5秒以内に有効なGPS方位がある場合はGPS優先（磁気干渉回避）
+    const gpsFresh = (Date.now() - headingState.lastGpsHeadingMs) < 5000;
+    if (gpsFresh && headingState.gpsSpeedMps >= 2.8 && headingState.gpsHeading !== null) {
+      return;
+    }
+
+    let heading = null;
+    if (typeof ev.webkitCompassHeading === "number" && !Number.isNaN(ev.webkitCompassHeading)) {
+      // iOS Safari / PWAの真北・磁北ベース方位（0=北, 90=東, 180=南, 270=西）
+      heading = ev.webkitCompassHeading;
+    } else if (typeof ev.alpha === "number" && ev.alpha !== null) {
+      // 非iOS端末フォールバック
+      const screenAngle = (window.screen?.orientation?.angle ?? window.orientation ?? 0);
+      heading = (360 - ev.alpha + screenAngle) % 360;
+    }
+
+    if (heading !== null) {
+      applyHeadingToMap(heading, false);
+    }
+  }
+
+  function startOrientationListener() {
+    if (headingState.listening) return;
+    window.addEventListener("deviceorientationabsolute", onDeviceOrientation, true);
+    window.addEventListener("deviceorientation", onDeviceOrientation, true);
+    headingState.listening = true;
+  }
+
+  function disableHeading(resetNorth = true) {
+    headingState.enabled = false;
+    headingState.smoothedHeading = null;
+    headingState.lastAppliedHeading = null;
+    updateHeadingButtonUI();
+    if (resetNorth) {
+      map.easeTo({ bearing: 0, pitch: state.is3D ? 35 : 0, duration: 400 });
+    }
+  }
+
+  window.toggleHeading = async function() {
+    if (headingState.enabled) {
+      disableHeading(true);
+      setStatus("地図を北上向き（ノースアップ）に戻しました");
+      return;
+    }
+
+    // iOS 13+ はユーザータップ内で明示的なセンサー許可が必須
+    if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      try {
+        const perm = await DeviceOrientationEvent.requestPermission();
+        if (perm !== "granted") {
+          setStatus("方位センサーが拒否されました。iPhoneのSafariを再起動して再度「方位」を押してください");
+          return;
+        }
+      } catch (err) {
+        setStatus("方位センサーの許可取得に失敗しました（HTTPS環境でお試しください）");
+        return;
+      }
+    }
+
+    headingState.enabled = true;
+    headingState.smoothedHeading = null;
+    headingState.lastAppliedHeading = null;
+    startOrientationListener();
+    updateHeadingButtonUI();
+
+    // 現在地を中心に寄せて進行方向モードを開始
+    map.easeTo({
+      center: toLngLat(state.currentPos),
+      zoom: Math.max(map.getZoom(), 15.6),
+      pitch: state.is3D ? 48 : 0,
+      duration: 350
+    });
+
+    if (gpsWatchId === null && !state.manualStart) {
+      startGPS(false);
+    }
+    setStatus("進行方向モードON：向いている方向を上に表示します（走行時はGPS方位優先）");
+  };
 
   // =========================================================
   // シート・タブ・スリープ防止
@@ -460,7 +636,6 @@
         collected.push(buildRouteObject(r, collected.length, label, i === 0));
       });
 
-      // 候補が2本未満なら、中間点から左右へオフセットした迂回候補を自動生成して比較可能にする
       const directMeters = ENG.haversineMeters(state.currentPos, state.goalPos);
       if (collected.length < 3 && directMeters > 1200) {
         const baseDur = collected[0]?.baseDuration || 600;
@@ -480,7 +655,6 @@
         detourResults.forEach(item => {
           if (collected.length >= 3 || item.status !== "fulfilled") return;
           const { r, label } = item.value;
-          // 極端な大回り（標準の1.45倍超）や重複ルートは除外
           if (r.distance > baseDist * 1.45 || r.duration > baseDur * 1.45) return;
           const dup = collected.some(ex => ENG.areRoutesSimilar(ex.coords, r.geometry.coordinates));
           if (!dup) {
@@ -568,11 +742,78 @@
     });
   }
 
-  // 「ルート再計算」ボタン：時間帯最新化 → 複数ルート再探索 → 周辺信号取得 → 最速判定
   window.refreshRoutesAndSignals = async function(forceSignals = false) {
     syncTimeProfile(false);
     await fetchRoutes();
     await fetchSignalsAlongCurrentRoutes(forceSignals);
+  };
+
+  // =========================================================
+  // 2タップ自動計測（周期・青時間・オフセットの自動算出＆保存）
+  // =========================================================
+  window.handleMeasureGreen = function(sigId) {
+    const sig = allSignals.get(sigId);
+    if (!sig) return;
+    const now = ENG.getNowSec();
+
+    if (measureState.sigId !== sigId || measureState.t1 === null) {
+      measureState.sigId = sigId;
+      measureState.t1 = now;
+      measureState.tYellow = null;
+      setStatus(`「${sig.name}」の周期計測を開始しました。次に青になった瞬間に2回目を押してください`);
+      openSignalPopup(sigId, false);
+      return;
+    }
+
+    const cycle = Math.round(elapsedSec(measureState.t1, now));
+    if (cycle < 25) {
+      setStatus(`間隔が短すぎます（${cycle}秒）。誤タップ防止のため25秒以上空けて次の青で押してください`);
+      return;
+    }
+    if (cycle > 360) {
+      measureState.sigId = null; measureState.t1 = null; measureState.tYellow = null;
+      setStatus(`計測時間が長すぎたためリセットしました（${cycle}秒）。最初からやり直してください`);
+      openSignalPopup(sigId, false);
+      return;
+    }
+
+    let green, greenNote;
+    if (measureState.tYellow !== null) {
+      const measuredGreen = Math.round(elapsedSec(measureState.t1, measureState.tYellow));
+      green = Math.max(5, Math.min(cycle - 5, measuredGreen));
+      greenNote = `青 ${green}秒(実測)`;
+    } else {
+      green = Math.max(5, Math.min(cycle - 5, Math.round(cycle * 0.42)));
+      greenNote = `青 ${green}秒(自動目安)`;
+    }
+
+    const offset = Math.round(((now % cycle) + cycle) % cycle);
+    sig.mode = "fixed"; sig.cycle = cycle; sig.green = green; sig.offset = offset; sig.calibrated = true;
+    state.sigOverrides[sigId] = {
+      ...(state.sigOverrides[sigId] || {}),
+      mode: "fixed", cycle, green, offset, calibrated: true
+    };
+    measureState.sigId = null; measureState.t1 = null; measureState.tYellow = null;
+
+    persist();
+    setStatus(`「${sig.name}」を自動保存: 周期 ${cycle}秒 / ${greenNote} / オフセット ${offset}秒`);
+    openSignalPopup(sigId, false);
+  };
+
+  window.handleMeasureYellow = function(sigId) {
+    if (measureState.sigId !== sigId || measureState.t1 === null) return;
+    const now = ENG.getNowSec();
+    const gSec = Math.round(elapsedSec(measureState.t1, now));
+    if (gSec < 3) { setStatus("青開始から3秒以上経ってから押してください"); return; }
+    measureState.tYellow = now;
+    setStatus(`青時間 ${gSec}秒 を記録しました。次に青になった瞬間に「2回目の青」を押してください`);
+    openSignalPopup(sigId, false);
+  };
+
+  window.cancelMeasure = function(sigId) {
+    measureState.sigId = null; measureState.t1 = null; measureState.tYellow = null;
+    setStatus("周期の自動計測を中止しました");
+    if (sigId) openSignalPopup(sigId, false);
   };
 
   // =========================================================
@@ -607,6 +848,9 @@
   window.switchSignalMode = function(sigId, mode) {
     const sig = allSignals.get(sigId);
     if (!sig) return;
+    if (mode === "actuated" && measureState.sigId === sigId) {
+      measureState.sigId = null; measureState.t1 = null; measureState.tYellow = null;
+    }
     sig.mode = mode; sig.calibrated = true;
     state.sigOverrides[sigId] = { ...(state.sigOverrides[sigId] || {}), mode, calibrated: true };
     persist();
@@ -622,6 +866,38 @@
     }
     const isPinned = state.pinnedIds.has(sigId);
     const isAct = sig.mode === "actuated";
+    const isMeasuringThis = !isAct && measureState.sigId === sigId && measureState.t1 !== null;
+
+    let measureBoxHtml = "";
+    if (!isAct) {
+      if (isMeasuringThis) {
+        const recordedGreen = measureState.tYellow !== null
+          ? Math.round(elapsedSec(measureState.t1, measureState.tYellow)) : null;
+        measureBoxHtml = `
+          <div style="background:#fefce8;border:1.5px solid #eab308;border-radius:9px;padding:8px;margin-bottom:7px;">
+            <div id="measure-live-${sigId}" style="font-size:11.5px;font-weight:700;color:#854d0e;margin-bottom:6px;">
+              計測中... 次の青でタップ
+            </div>
+            <button class="btn compact green" style="width:100%;margin-bottom:5px;" onclick="handleMeasureGreen('${sigId}')">
+              2回目の青！（計算して保存）
+            </button>
+            <div class="btn-row">
+              <button class="btn compact secondary" style="flex:1;" onclick="handleMeasureYellow('${sigId}')">
+                ${recordedGreen !== null ? `黄/赤 記録済(${recordedGreen}s)` : "(任意) 今、黄/赤"}
+              </button>
+              <button class="btn compact danger" onclick="cancelMeasure('${sigId}')">中止</button>
+            </div>
+          </div>`;
+      } else {
+        measureBoxHtml = `
+          <div style="margin-bottom:6px;">
+            <button class="btn compact green" style="width:100%;" onclick="handleMeasureGreen('${sigId}')">
+              2タップで周期を自動計測（1回目の青）
+            </button>
+          </div>`;
+      }
+    }
+
     const fields = isAct ? `
       <div class="popup-grid">
         <label>名称<input id="ed-name-${sigId}" type="text" value="${escapeHtml(sig.name)}" /></label>
@@ -648,8 +924,9 @@
           <button class="seg-btn ${isAct ? "active-actuated" : ""}" onclick="switchSignalMode('${sigId}','actuated')">半感応（センサー）</button>
         </div>
         <div id="popup-live-${sigId}" style="margin-bottom:8px;">計算中...</div>
+        ${measureBoxHtml}
         <div class="btn-row" style="margin-bottom:6px;">
-          ${!isAct ? `<button class="btn compact accent" style="flex:1;" onclick="calibrateGreen('${sigId}')">今、青になった！</button>` : ""}
+          ${!isAct && !isMeasuringThis ? `<button class="btn compact accent" style="flex:1;" onclick="calibrateGreen('${sigId}')">位相のみ補正（今青）</button>` : ""}
           <button class="btn compact ${isPinned ? "danger" : "secondary"}" style="flex:1;" onclick="togglePin('${sigId}')">
             ${isPinned ? "ウォッチ解除" : "★ウォッチ登録"}
           </button>
@@ -663,7 +940,7 @@
 
     if (activePopup) activePopup.remove();
     activePopupSigId = sigId;
-    activePopup = new maplibregl.Popup({ offset: 14, maxWidth: "285px" })
+    activePopup = new maplibregl.Popup({ offset: 14, maxWidth: "295px" })
       .setLngLat([sig.lng, sig.lat]).setHTML(html).addTo(map);
     activePopup.on("close", () => { activePopupSigId = null; activePopup = null; });
     updateAll();
@@ -706,7 +983,7 @@
       state.sigOverrides[sigId] = { ...(state.sigOverrides[sigId] || {}), mode: "actuated", name: sig.name, detect_delay: det, clearance: clr, min_main_green: ming, max_main_green: maxg, gap_threshold: gap, base_arrival_rate: rate, cooldown_prob: cd, calibrated: true };
       ENG.clearActuatedCache();
     } else {
-      const cycle = Math.max(30, Number(document.getElementById(`ed-cyc-${sigId}`)?.value || sig.cycle));
+      const cycle = Math.max(25, Number(document.getElementById(`ed-cyc-${sigId}`)?.value || sig.cycle));
       const green = Math.max(5, Math.min(cycle - 5, Number(document.getElementById(`ed-grn-${sigId}`)?.value || sig.green)));
       const rho = Math.max(0.05, Math.min(0.85, Number(document.getElementById(`ed-rho-${sigId}`)?.value || sig.base_rho)));
       Object.assign(sig, { cycle, green, base_rho: rho });
@@ -898,10 +1175,26 @@
         const moved = ENG.haversineMeters(state.currentPos, next);
         state.manualStart = false; state.currentPos = next;
         startMarker.setLngLat(toLngLat(next));
+
+        // 走行中（約10km/h以上）は車体の磁気影響を避けてGPS進行方向を優先
+        const spd = typeof pos.coords.speed === "number" && !Number.isNaN(pos.coords.speed) ? pos.coords.speed : 0;
+        headingState.gpsSpeedMps = spd;
+        if (typeof pos.coords.heading === "number" && !Number.isNaN(pos.coords.heading) && spd >= 2.8) {
+          headingState.gpsHeading = pos.coords.heading;
+          headingState.lastGpsHeadingMs = Date.now();
+          if (headingState.enabled) {
+            applyHeadingToMap(pos.coords.heading, true);
+          }
+        } else if (headingState.enabled && moved > 6) {
+          map.easeTo({ center: toLngLat(next), duration: 250 });
+        }
+
         if (firstFix) {
           firstFix = false; persist(); fitRouteBounds(); refreshRoutesAndSignals(false);
         } else if (moved > 25) {
-          persist(); map.easeTo({ center: toLngLat(next) }); refreshRoutesAndSignals(false);
+          persist();
+          if (!headingState.enabled) map.easeTo({ center: toLngLat(next) });
+          refreshRoutesAndSignals(false);
         }
       },
       err => {
@@ -913,7 +1206,7 @@
           setStatus(`GPSエラー(${err.code}): Safariの位置情報と「正確な位置情報」を許可してください`);
         }
       },
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
     );
   }
   function stopGPS(showMsg = true) {
@@ -928,10 +1221,12 @@
     const btn = document.getElementById("fab3d");
     btn.textContent = state.is3D ? "3D" : "2D";
     btn.className = state.is3D ? "fab on-blue" : "fab";
-    map.easeTo({ pitch: state.is3D ? 35 : 0, bearing: state.is3D ? map.getBearing() : 0, duration: 400 });
+    const targetPitch = state.is3D ? (headingState.enabled ? 48 : 35) : 0;
+    map.easeTo({ pitch: targetPitch, bearing: headingState.enabled ? map.getBearing() : 0, duration: 400 });
     persist();
   };
   function fitRouteBounds() {
+    if (headingState.enabled) return;
     const b = new maplibregl.LngLatBounds();
     b.extend(toLngLat(state.currentPos)); b.extend(toLngLat(state.goalPos));
     map.fitBounds(b, { padding: { top: 105, right: 65, bottom: 210, left: 30 }, maxZoom: 15.5, duration: 450 });
@@ -952,7 +1247,6 @@
   });
   congSlider.addEventListener("change", persist);
 
-  // 任意の出発時刻でのルート所要時間（時間帯係数＋信号待ち込み）を評価
   function evaluateRouteAt(r, depSec, nowSec, prof) {
     const routeCong = state.autoTimeCong
       ? state.congScale * (r.isArterial ? prof.arterialFactor : prof.bypassFactor)
@@ -975,7 +1269,7 @@
   }
 
   // =========================================================
-  // 1秒ごとの更新（時間帯自動反映＋最速ルート強調＋出発時刻比較）
+  // 1秒ごとの更新
   // =========================================================
   function updateAll() {
     const nowDate = new Date();
@@ -998,12 +1292,12 @@
       return res;
     });
 
-    // 最速ルート判定＆地図線の強調切替
     let bestNow = null;
     if (summaries.length) {
       bestNow = summaries.reduce((a, b) => (a.totalSec <= b.totalSec ? a : b));
+      const etaTxt = formatArrivalClock(bestNow.totalSec);
       document.getElementById("hudMain").textContent =
-        `最速 ${bestNow.route.name}: ${Math.floor(bestNow.totalSec / 60)}分${Math.round(bestNow.totalSec % 60)}秒（信号待ち ${Math.round(bestNow.totalWait)}秒）`;
+        `最速 ${Math.floor(bestNow.totalSec / 60)}分${Math.round(bestNow.totalSec % 60)}秒（${etaTxt} / 信号待 ${Math.round(bestNow.totalWait)}秒）`;
 
       if (bestNow.route.id !== lastBestRouteId) {
         lastBestRouteId = bestNow.route.id;
@@ -1011,25 +1305,19 @@
       }
     }
 
-    // 出発タイミング比較（今 vs +30秒 / +60秒）
     let timingAdvice = "";
     if (routesData.length && bestNow) {
-      let bestOffset = 0;
-      let bestFutureTotal = bestNow.totalSec;
-      let bestFutureName = bestNow.route.name;
+      let bestOffset = 0, bestFutureTotal = bestNow.totalSec, bestFutureName = bestNow.route.name;
       for (const off of [30, 60]) {
         for (const r of routesData) {
           const sim = evaluateRouteAt(r, nowSec + off, nowSec, prof);
           if (sim.totalSec + 10 < bestFutureTotal) {
-            bestFutureTotal = sim.totalSec;
-            bestOffset = off;
-            bestFutureName = r.name;
+            bestFutureTotal = sim.totalSec; bestOffset = off; bestFutureName = r.name;
           }
         }
       }
       if (bestOffset > 0) {
-        const diff = Math.round(bestNow.totalSec - bestFutureTotal);
-        timingAdvice = `<b>+${bestOffset}秒後出発</b>（${bestFutureName}）だと信号待ち減で <b>約${diff}秒短縮</b>`;
+        timingAdvice = `<b>+${bestOffset}秒後出発</b>（${bestFutureName}）だと信号待ち減で <b>約${Math.round(bestNow.totalSec - bestFutureTotal)}秒短縮</b>`;
       } else {
         timingAdvice = `<b>今すぐ出発</b>が最もスムーズなタイミングです`;
       }
@@ -1090,9 +1378,17 @@
           ? `<span class="tag-act" style="margin-left:0;">半感応</span> 主道路 青 ${sig.min_main_green}〜${sig.max_main_green}s<br><b>${tag}（${Math.round(info.etaSec)}秒後）：</b><br>平均待 <b>約${Math.round(info.ev.waitSec)}秒</b> ／ P90 <b>約${Math.round(info.ev.p90Sec)}秒</b>`
           : `周期 ${sig.cycle}s / 青 ${sig.green}s / オフセット ${sig.offset}s ${sig.calibrated ? '<span class="tag-cal">補正済</span>' : ""}<br><b>今：</b><span class="dot ${info.ev.nowCls}"></span>${info.ev.nowText}<br><b>${tag}（${Math.round(info.etaSec)}秒後）：</b><span class="dot ${info.ev.arrCls}"></span>${info.ev.arrText}（待 約${Math.round(info.ev.waitSec)}秒）`;
       }
+      if (measureState.sigId === activePopupSigId && measureState.t1 !== null) {
+        const mEl = document.getElementById(`measure-live-${activePopupSigId}`);
+        if (mEl) {
+          const sec = Math.floor(elapsedSec(measureState.t1, nowSec));
+          const gTxt = measureState.tYellow !== null
+            ? `（青 ${Math.round(elapsedSec(measureState.t1, measureState.tYellow))}秒 記録済）` : "";
+          mEl.textContent = `⏱ 計測中: ${sec}秒経過${gTxt} — 次の青でタップ`;
+        }
+      }
     }
 
-    // ウォッチタブ
     const pinnedEl = document.getElementById("pinnedList");
     const pinnedArr = [...state.pinnedIds].map(id => allSignals.get(id)).filter(Boolean);
     pinnedEl.innerHTML = !pinnedArr.length
@@ -1116,7 +1412,6 @@
             </div></div>`;
         }).join("");
 
-    // ルートタブ（時間帯サマリー＋複数ルートを速い順に並べて表示）
     const routeListEl = document.getElementById("routeList");
     if (!summaries.length) return;
     const sorted = [...summaries].sort((a, b) => a.totalSec - b.totalSec);
@@ -1138,6 +1433,7 @@
       const diffSec = Math.round(s.totalSec - bestTotal);
       const diffTag = isBest ? `<span class="badge-best">最速予想</span>` : `<span style="font-size:11px;color:#64748b;font-weight:700;">+${diffSec}秒</span>`;
       const riskNote = s.hasActuated ? ` / 感応上振れ +${Math.round(s.extraRisk)}s` : "";
+      const etaTxt = formatArrivalClock(s.totalSec);
       const rows = s.sigResults.length ? s.sigResults.map(r => {
         const detail = r.ev.isActuated
           ? `<span class="dot dot-actuated"></span>半感応 ｜ 着(${Math.round(r.etaSec)}s後): <b>平均待${Math.round(r.ev.waitSec)}s</b> (P90:${Math.round(r.ev.p90Sec)}s)`
@@ -1148,7 +1444,7 @@
       }).join("") : `<div class="hint" style="padding-top:4px;">ルート上に信号がありません。右上の「信号取得」を押してください。</div>`;
       return `<div class="card route-card ${isBest ? "best" : ""}" style="border-left-color:${s.route.color};">
         <div class="route-title"><span>${s.route.name}（${(s.route.distance / 1000).toFixed(1)}km・信号${s.sigResults.length}基）</span>${diffTag}</div>
-        <div class="route-meta">予想所要: <b>${Math.floor(s.totalSec / 60)}分${Math.round(s.totalSec % 60)}秒</b>（信号待ち ${Math.round(s.totalWait)}秒${riskNote}）</div>
+        <div class="route-meta">予想所要: <b>${Math.floor(s.totalSec / 60)}分${Math.round(s.totalSec % 60)}秒</b>（${etaTxt} / 信号待 ${Math.round(s.totalWait)}秒${riskNote}）</div>
         ${rows}</div>`;
     }).join("");
 
@@ -1158,6 +1454,7 @@
   map.on("load", async () => {
     initSignalLayers();
     ensureManualRendered();
+    updateHeadingButtonUI();
 
     const serverData = await STO.loadServerState();
     const merged = STO.pickNewerState(localInitial, serverData);
