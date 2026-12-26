@@ -5,32 +5,61 @@
   const FETCH_RADIUS_M = 350;
   const DISPLAY_RADIUS_M = 400;
 
+  // style.cssを変更せずに矢印UI用スタイルを追加注入
+  (function injectArrowStyles() {
+    if (document.getElementById("sn-arrow-styles")) return;
+    const style = document.createElement("style");
+    style.id = "sn-arrow-styles";
+    style.textContent = `
+      .dot-arrow { background: #0d9488; box-shadow: 0 0 0 1.5px #dc2626; }
+      .tag-arrow { background: #0d9488; color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 99px; margin-left: 4px; }
+      .dir-row { display: flex; gap: 4px; margin: 4px 0 6px; }
+      .dir-btn {
+        flex: 1; min-height: 30px; border: 1px solid #cbd5e1; border-radius: 7px;
+        background: #f8fafc; color: #334155; font-size: 11.5px; font-weight: 700; cursor: pointer;
+      }
+      .dir-btn.active { background: #0d9488; color: #fff; border-color: #0f766e; }
+      .dir-btn.active-pass { background: #0f172a; color: #fff; border-color: #0f172a; }
+      .arrow-card {
+        background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;
+        padding: 6px 8px; margin: 6px 0;
+      }
+      .arrow-card-head {
+        display: flex; justify-content: space-between; align-items: center;
+        font-size: 11px; font-weight: 700; color: #334155; margin-bottom: 4px;
+      }
+      .arrow-sec-input {
+        width: 68px !important; padding: 4px 6px !important; font-size: 14px !important; text-align: right;
+      }
+    `;
+    document.head.appendChild(style);
+  })();
+
   const FALLBACK_MANUAL_HTML = `
     <div class="card manual-sec">
       <h3>1. 画面とアイコンの見方</h3>
       <ul>
         <li><span class="dot dot-green"></span><b>緑丸</b>：待ち列なしで通過できる青信号</li>
-        <li><span class="dot dot-queue"></span><b>青丸（青(列待)）</b>：信号は青でも前の車列が捌けるまで待つ予想</li>
-        <li><span class="dot dot-yellow"></span><span class="dot dot-red"></span><b>黄・赤丸</b>：黄・赤信号</li>
+        <li><span class="dot dot-arrow"></span><b>青緑丸（赤+→ 等）</b>：赤信号＋自分の進行方向へ進める矢印点灯中</li>
+        <li><span class="dot dot-queue"></span><b>青丸（列待）</b>：青・矢印でも前の車列が捌けるまで待つ予想</li>
+        <li><span class="dot dot-yellow"></span><span class="dot dot-red"></span><b>黄・赤丸</b>：黄・赤（または別方向の矢印のみ点灯）</li>
         <li><span class="dot dot-actuated"></span><b>紫丸</b>：半感応（センサー式）信号</li>
-        <li><b>金枠の丸／★</b>：ウォッチ登録した重要交差点</li>
       </ul>
     </div>
     <div class="card manual-sec">
-      <h3>2. 向いている方向に合わせる（方位ボタン）</h3>
-      <ul>
-        <li>右側の<b>「方位」ボタン</b>をONにすると、iPhoneが向いている方向を地図の上側（ヘディングアップ）に自動で回転します。</li>
-        <li>停車・低速時は電子コンパス、時速10km以上の走行時は車体の磁気影響を避けるためGPSの進行方向を優先します。</li>
-        <li>地図を指で動かすと一時解除され、再度「方位」を押すと復帰します。</li>
-      </ul>
-    </div>
-    <div class="card manual-sec">
-      <h3>3. 2タップ自動計測（信号の調整手順）</h3>
+      <h3>2. 赤時の矢印信号（前進↑・左右←→）の設定方法</h3>
       <ol>
-        <li>地図上の丸アイコンをタップしてポップアップを開きます。</li>
-        <li>進行方向が青に変わった瞬間に<b>「2タップで周期を自動計測（1回目の青）」</b>を押します。</li>
-        <li>（任意）黄・赤に変わった瞬間に<b>「今、黄/赤」</b>を押すと正確な青時間も記録されます。</li>
-        <li>次に青に変わった瞬間に<b>「2回目の青！（計算して保存）」</b>を押すと周期・青時間・オフセットが自動保存されます。</li>
+        <li>地図上の信号アイコンをタップし、<b>「自分の進行方向（←左折／↑直進／→右折）」</b>を選びます。</li>
+        <li>「詳細パラメータを編集」を開き、<b>赤時矢印1（必要なら矢印2）</b>の方向（← ↑ →）と点灯秒数を設定して保存します。</li>
+        <li>青信号がなく矢印だけで制御される交差点は、<b>青時間(秒)を 0</b> にして矢印1・矢印2を設定してください。</li>
+      </ol>
+    </div>
+    <div class="card manual-sec">
+      <h3>3. 2タップ自動計測（矢印秒数も同時計測）</h3>
+      <ol>
+        <li>進行方向が青（青0秒なら矢印1）になった瞬間に<b>「2タップで周期を自動計測」</b>を押します。</li>
+        <li>（任意）黄・赤で<b>「今、黄/赤」</b>、矢印が出たら<b>「矢印開始 → 矢印終了」</b>を押すと秒数も自動記録されます。</li>
+        <li>次に青になった瞬間に<b>「2回目の青！（計算して保存）」</b>を押して完了です。</li>
       </ol>
     </div>
     <div class="manual-warn">
@@ -67,13 +96,9 @@
 
   function ensureManualRendered() {
     const box = document.getElementById("manualContainer");
-    if (!box || box.innerHTML.trim()) return;
-    if (window.SN_MANUAL && typeof window.SN_MANUAL.render === "function") {
-      window.SN_MANUAL.render("manualContainer");
-    }
-    if (!box.innerHTML.trim()) {
-      box.innerHTML = FALLBACK_MANUAL_HTML;
-    }
+    if (!box) return;
+    // 最新の矢印説明を常に表示
+    box.innerHTML = FALLBACK_MANUAL_HTML;
   }
   ensureManualRendered();
 
@@ -94,10 +119,16 @@
     fetchedRouteKeys: {}
   };
 
-  // 2タップ自動計測状態
-  const measureState = { sigId: null, t1: null, tYellow: null };
+  // 2タップ自動計測（青＋任意で矢印1の開始/終了も計測）
+  const measureState = {
+    sigId: null,
+    t1: null,
+    tYellow: null,
+    tArrowStart: null,
+    tArrowEnd: null
+  };
 
-  // ヘディングアップ（向いている方向連動）状態
+  // ヘディングアップ状態
   const headingState = {
     enabled: false,
     listening: false,
@@ -169,12 +200,13 @@
   function updateSaveMeta() {
     const calCount = Object.values(state.sigOverrides).filter(o => o && o.calibrated).length;
     const actCount = Object.values(state.sigOverrides).filter(o => o && o.mode === "actuated").length;
+    const arrCount = [...allSignals.values()].filter(s => ENG.hasAnyArrow(s)).length;
     const el = document.getElementById("saveMeta");
     if (el) {
       el.innerHTML =
         `・保存済の現在地: <b>${state.currentPos[0].toFixed(4)}, ${state.currentPos[1].toFixed(4)}</b>${state.manualStart ? "（手動固定）" : "（GPS）"}<br>` +
         `・保存済の目的地: <b>${escapeHtml(state.goalName)}</b>（${state.goalPos[0].toFixed(4)}, ${state.goalPos[1].toFixed(4)}）<br>` +
-        `・ルート周辺表示: <b>${visibleSignalIds.size}基</b> ／ 記憶済合計: <b>${allSignals.size}基</b>（補正済 ${calCount}・半感応 ${actCount}）`;
+        `・ルート周辺表示: <b>${visibleSignalIds.size}基</b> ／ 記憶済合計: <b>${allSignals.size}基</b>（補正済 ${calCount}・矢印付 ${arrCount}・半感応 ${actCount}）`;
     }
     const wc = document.getElementById("watchCount");
     if (wc) wc.textContent = String(state.pinnedIds.size);
@@ -210,8 +242,7 @@
   startMarker.on("dragend", () => {
     const ll = startMarker.getLngLat();
     stopGPS(false);
-    state.manualStart = true;
-    state.gpsPreferred = false;
+    state.manualStart = true; state.gpsPreferred = false;
     state.currentPos = [ll.lat, ll.lng];
     persist();
     setStatus("現在地を記憶しました。複数ルートと信号機を再計算中...");
@@ -220,14 +251,12 @@
 
   goalMarker.on("dragend", () => {
     const ll = goalMarker.getLngLat();
-    state.goalPos = [ll.lat, ll.lng];
-    state.goalName = "地図で選んだ目的地";
+    state.goalPos = [ll.lat, ll.lng]; state.goalName = "地図で選んだ目的地";
     persist();
     setStatus("目的地を記憶しました。複数ルートと信号機を再計算中...");
     refreshRoutesAndSignals(false);
   });
 
-  // ユーザーが手動で地図をドラッグしたら方位追従を一時解除（Appleマップ同様）
   map.on("dragstart", e => {
     if (e.originalEvent && headingState.enabled) {
       disableHeading(false);
@@ -236,7 +265,7 @@
   });
 
   // =========================================================
-  // ヘディングアップ（iPhone電子コンパス ＋ GPS進行方向ハイブリッド）
+  // ヘディングアップ（向いている方向連動）
   // =========================================================
   function updateHeadingButtonUI() {
     const btn = document.getElementById("fabHeading");
@@ -255,29 +284,17 @@
   function applyHeadingToMap(rawDeg, recenter = false) {
     if (!headingState.enabled || typeof rawDeg !== "number" || Number.isNaN(rawDeg)) return;
     const normalized = ((rawDeg % 360) + 360) % 360;
-
-    if (headingState.smoothedHeading === null) {
-      headingState.smoothedHeading = normalized;
-    } else {
-      headingState.smoothedHeading = lerpAngle(headingState.smoothedHeading, normalized, 0.25);
-    }
+    headingState.smoothedHeading = headingState.smoothedHeading === null
+      ? normalized : lerpAngle(headingState.smoothedHeading, normalized, 0.25);
 
     const now = Date.now();
-    const movedEnough =
-      headingState.lastAppliedHeading === null ||
+    const movedEnough = headingState.lastAppliedHeading === null ||
       angleDiff(headingState.lastAppliedHeading, headingState.smoothedHeading) >= 2.0;
-
     if (!recenter && (now - headingState.lastApplyMs < 140 || !movedEnough)) return;
 
     headingState.lastApplyMs = now;
     headingState.lastAppliedHeading = headingState.smoothedHeading;
-
-    const opts = {
-      bearing: headingState.smoothedHeading,
-      pitch: state.is3D ? 48 : 0,
-      duration: 180,
-      easing: t => t
-    };
+    const opts = { bearing: headingState.smoothedHeading, pitch: state.is3D ? 48 : 0, duration: 180, easing: t => t };
     if (recenter) {
       opts.center = toLngLat(state.currentPos);
       if (map.getZoom() < 15.2) opts.zoom = 15.6;
@@ -287,25 +304,17 @@
 
   function onDeviceOrientation(ev) {
     if (!headingState.enabled) return;
-    // 時速10km（2.8m/s）以上で走行中かつ直近5秒以内に有効なGPS方位がある場合はGPS優先（磁気干渉回避）
     const gpsFresh = (Date.now() - headingState.lastGpsHeadingMs) < 5000;
-    if (gpsFresh && headingState.gpsSpeedMps >= 2.8 && headingState.gpsHeading !== null) {
-      return;
-    }
+    if (gpsFresh && headingState.gpsSpeedMps >= 2.8 && headingState.gpsHeading !== null) return;
 
     let heading = null;
     if (typeof ev.webkitCompassHeading === "number" && !Number.isNaN(ev.webkitCompassHeading)) {
-      // iOS Safari / PWAの真北・磁北ベース方位（0=北, 90=東, 180=南, 270=西）
       heading = ev.webkitCompassHeading;
     } else if (typeof ev.alpha === "number" && ev.alpha !== null) {
-      // 非iOS端末フォールバック
       const screenAngle = (window.screen?.orientation?.angle ?? window.orientation ?? 0);
       heading = (360 - ev.alpha + screenAngle) % 360;
     }
-
-    if (heading !== null) {
-      applyHeadingToMap(heading, false);
-    }
+    if (heading !== null) applyHeadingToMap(heading, false);
   }
 
   function startOrientationListener() {
@@ -320,9 +329,7 @@
     headingState.smoothedHeading = null;
     headingState.lastAppliedHeading = null;
     updateHeadingButtonUI();
-    if (resetNorth) {
-      map.easeTo({ bearing: 0, pitch: state.is3D ? 35 : 0, duration: 400 });
-    }
+    if (resetNorth) map.easeTo({ bearing: 0, pitch: state.is3D ? 35 : 0, duration: 400 });
   }
 
   window.toggleHeading = async function() {
@@ -331,13 +338,11 @@
       setStatus("地図を北上向き（ノースアップ）に戻しました");
       return;
     }
-
-    // iOS 13+ はユーザータップ内で明示的なセンサー許可が必須
     if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
       try {
         const perm = await DeviceOrientationEvent.requestPermission();
         if (perm !== "granted") {
-          setStatus("方位センサーが拒否されました。iPhoneのSafariを再起動して再度「方位」を押してください");
+          setStatus("方位センサーが拒否されました。アプリを再起動して再度「方位」を押してください");
           return;
         }
       } catch (err) {
@@ -345,25 +350,14 @@
         return;
       }
     }
-
     headingState.enabled = true;
     headingState.smoothedHeading = null;
     headingState.lastAppliedHeading = null;
     startOrientationListener();
     updateHeadingButtonUI();
-
-    // 現在地を中心に寄せて進行方向モードを開始
-    map.easeTo({
-      center: toLngLat(state.currentPos),
-      zoom: Math.max(map.getZoom(), 15.6),
-      pitch: state.is3D ? 48 : 0,
-      duration: 350
-    });
-
-    if (gpsWatchId === null && !state.manualStart) {
-      startGPS(false);
-    }
-    setStatus("進行方向モードON：向いている方向を上に表示します（走行時はGPS方位優先）");
+    map.easeTo({ center: toLngLat(state.currentPos), zoom: Math.max(map.getZoom(), 15.6), pitch: state.is3D ? 48 : 0, duration: 350 });
+    if (gpsWatchId === null && !state.manualStart) startGPS(false);
+    setStatus("進行方向モードON：向いている方向を上に表示します");
   };
 
   // =========================================================
@@ -379,13 +373,8 @@
     }
     setTimeout(() => map.resize(), 240);
   };
-  window.cycleSheetSize = function() {
-    setSheetState(sheetState === "mid" ? "max" : sheetState === "max" ? "min" : "mid");
-  };
-  window.openRouteSheet = function() {
-    switchTab("routes");
-    if (sheetState === "min") setSheetState("mid");
-  };
+  window.cycleSheetSize = () => setSheetState(sheetState === "mid" ? "max" : sheetState === "max" ? "min" : "mid");
+  window.openRouteSheet = () => { switchTab("routes"); if (sheetState === "min") setSheetState("mid"); };
   window.switchTab = function(name) {
     ["routes", "watch", "settings", "manual"].forEach(t => {
       const btn = document.getElementById(`tabBtn-${t}`);
@@ -401,8 +390,7 @@
   window.toggleAutoTimeCong = function() {
     state.autoTimeCong = !state.autoTimeCong;
     if (state.autoTimeCong) syncTimeProfile(true);
-    persist();
-    updateAll();
+    persist(); updateAll();
     setStatus(state.autoTimeCong ? "時間帯別の自動混雑補正をONにしました" : "混雑倍率を手動モードにしました");
   };
 
@@ -416,14 +404,11 @@
     try {
       wakeLockSentinel = await navigator.wakeLock.request("screen");
       btn.innerHTML = "点灯<br>ON"; btn.className = "fab on-amber";
-    } catch (e) {
-      btn.innerHTML = "点灯<br>OFF"; btn.className = "fab";
-    }
+    } catch (e) { btn.innerHTML = "点灯<br>OFF"; btn.className = "fab"; }
   }
   window.toggleWakeLock = async function() {
     state.wakeWanted = !state.wakeWanted;
-    persist();
-    await applyWakeLock(state.wakeWanted);
+    persist(); await applyWakeLock(state.wakeWanted);
     setStatus(state.wakeWanted ? "画面スリープ防止をONにしました" : "画面スリープ防止をOFFにしました");
   };
   document.addEventListener("visibilitychange", () => {
@@ -431,7 +416,7 @@
   });
 
   // =========================================================
-  // ルート沿い（半径350m以内）のみ取得する軽量Overpassクエリ
+  // ルート沿いOverpass取得＆複数ルート探索
   // =========================================================
   function samplePolyline(coords, stepMeters = 380) {
     if (!coords || !coords.length) return [];
@@ -492,25 +477,16 @@
     if (!routesData.length) return;
     const routeKey = `${STO.makeRouteCacheKey(state.currentPos, state.goalPos)}_n${routesData.length}`;
     if (!force && STO.isRouteKeyFresh(state.fetchedRouteKeys, routeKey)) {
-      matchSignalsToRoutes();
-      updateAll();
+      matchSignalsToRoutes(); updateAll();
       setStatus(`保存済みのルート周辺信号（${visibleSignalIds.size}基・${routesData.length}ルート比較中）`);
       return;
     }
-
-    if (isFetchingSignals) {
-      pendingRefetchForce = Boolean(pendingRefetchForce || force);
-      return;
-    }
+    if (isFetchingSignals) { pendingRefetchForce = Boolean(pendingRefetchForce || force); return; }
 
     isFetchingSignals = true;
     try {
       const allChunks = [];
-      routesData.forEach(r => {
-        const sampled = samplePolyline(r.coords, 420);
-        splitIntoChunks(sampled, 28).forEach(ch => allChunks.push(ch));
-      });
-
+      routesData.forEach(r => splitIntoChunks(samplePolyline(r.coords, 420), 28).forEach(ch => allChunks.push(ch)));
       const fetchedNodes = new Map();
       let failedChunks = 0;
 
@@ -543,22 +519,16 @@
             clusters.push({ minId: nd.id, lat: nd.lat, lng: nd.lon, name, count: 1 });
           }
         });
-
         clusters.forEach(c => {
           const id = `osm_${c.minId}`;
           const label = c.name || `信号 #${String(c.minId).slice(-4)}`;
           allSignals.set(id, ENG.buildSignalObj({ id, name: label, lat: c.lat, lng: c.lng }, state.sigOverrides));
         });
-
         if (failedChunks === 0) state.fetchedRouteKeys[routeKey] = Date.now();
-        matchSignalsToRoutes();
-        persist();
-        updateAll();
-        setStatus(
-          failedChunks === 0
-            ? `${routesData.length}ルート・周辺信号 ${visibleSignalIds.size}基を保存（次回から即表示）`
-            : `一部区間で通信エラー（現在 ${visibleSignalIds.size}基表示・右上の「信号取得」で再試行可）`
-        );
+        matchSignalsToRoutes(); persist(); updateAll();
+        setStatus(failedChunks === 0
+          ? `${routesData.length}ルート・周辺信号 ${visibleSignalIds.size}基を保存（次回から即表示）`
+          : `一部区間で通信エラー（現在 ${visibleSignalIds.size}基表示・右上の「信号取得」で再試行可）`);
       } else {
         setStatus("信号機サーバーが混雑しています。数秒後に右上の「信号取得」を押してください");
       }
@@ -572,22 +542,15 @@
     }
   }
 
-  window.fetchSignalsInView = async function(_userTriggered = true, force = true) {
-    await fetchSignalsAlongCurrentRoutes(force);
-  };
+  window.fetchSignalsInView = async (_u = true, force = true) => fetchSignalsAlongCurrentRoutes(force);
 
-  // =========================================================
-  // 複数ルート探索（OSRM代替＋自動迂回ルート補完）
-  // =========================================================
   function buildRouteObject(r, index, label, isArterial) {
     const coords = r.geometry.coordinates;
     const cumDur = [0];
     const legDurs = [];
     if (Array.isArray(r.legs)) {
       r.legs.forEach(leg => {
-        if (Array.isArray(leg.annotation?.duration)) {
-          leg.annotation.duration.forEach(d => legDurs.push(d));
-        }
+        if (Array.isArray(leg.annotation?.duration)) leg.annotation.duration.forEach(d => legDurs.push(d));
       });
     }
     if (legDurs.length === coords.length - 1) {
@@ -601,22 +564,15 @@
       for (let k = 1; k < cumDist.length; k++) cumDur.push(r.duration * (cumDist[k] / totalD));
     }
     return {
-      id: `route_${index}`,
-      name: label,
-      isArterial,
+      id: `route_${index}`, name: label, isArterial,
       color: ROUTE_COLORS[index % ROUTE_COLORS.length],
-      coords,
-      cumDur,
-      baseDuration: r.duration,
-      distance: r.distance,
-      matchedSignals: []
+      coords, cumDur, baseDuration: r.duration, distance: r.distance, matchedSignals: []
     };
   }
 
   async function queryOsrmWaypoints(waypoints, alternatives = false) {
     const coordStr = waypoints.map(p => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join(";");
-    const altParam = alternatives ? "3" : "false";
-    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&alternatives=${altParam}&annotations=duration`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&alternatives=${alternatives ? "3" : "false"}&annotations=duration`;
     const res = await fetch(url);
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
@@ -627,37 +583,27 @@
   async function fetchRoutes() {
     const prof = syncTimeProfile(false);
     setStatus(`現在（${prof.label}）の複数ルート候補を探索中...`);
-
     const collected = [];
     try {
       const primaryRoutes = await queryOsrmWaypoints([state.currentPos, state.goalPos], true);
       primaryRoutes.slice(0, 3).forEach((r, i) => {
-        const label = i === 0 ? "標準ルート（幹線）" : `代替ルート ${i}`;
-        collected.push(buildRouteObject(r, collected.length, label, i === 0));
+        collected.push(buildRouteObject(r, collected.length, i === 0 ? "標準ルート（幹線）" : `代替ルート ${i}`, i === 0));
       });
-
       const directMeters = ENG.haversineMeters(state.currentPos, state.goalPos);
       if (collected.length < 3 && directMeters > 1200) {
         const baseDur = collected[0]?.baseDuration || 600;
         const baseDist = collected[0]?.distance || directMeters;
-        const candidates = [
+        const detours = await Promise.allSettled([
           { side: 1, ratio: 0.18, label: "迂回ルートA" },
           { side: -1, ratio: 0.18, label: "迂回ルートB" }
-        ];
-        const detourResults = await Promise.allSettled(
-          candidates.map(c => {
-            const via = ENG.offsetMidpoint(state.currentPos, state.goalPos, c.side, c.ratio);
-            return queryOsrmWaypoints([state.currentPos, via, state.goalPos], false)
-              .then(rs => ({ r: rs[0], label: c.label }));
-          })
-        );
+        ].map(c => queryOsrmWaypoints([state.currentPos, ENG.offsetMidpoint(state.currentPos, state.goalPos, c.side, c.ratio), state.goalPos], false)
+          .then(rs => ({ r: rs[0], label: c.label }))));
 
-        detourResults.forEach(item => {
+        detours.forEach(item => {
           if (collected.length >= 3 || item.status !== "fulfilled") return;
           const { r, label } = item.value;
           if (r.distance > baseDist * 1.45 || r.duration > baseDur * 1.45) return;
-          const dup = collected.some(ex => ENG.areRoutesSimilar(ex.coords, r.geometry.coordinates));
-          if (!dup) {
+          if (!collected.some(ex => ENG.areRoutesSimilar(ex.coords, r.geometry.coordinates))) {
             collected.push(buildRouteObject(r, collected.length, label, false));
           }
         });
@@ -672,22 +618,17 @@
         cumDur: [0, dur], baseDuration: dur, distance: dist, matchedSignals: []
       }];
     }
-
     lastBestRouteId = null;
-    drawRouteLayers();
-    matchSignalsToRoutes();
-    updateAll();
+    drawRouteLayers(); matchSignalsToRoutes(); updateAll();
   }
 
   function drawRouteLayers(bestRouteId = null) {
     for (let i = 0; i < 3; i++) {
       const srcId = `route-src-${i}`, lyrId = `route-lyr-${i}`;
       const r = routesData[i];
-      const geojson = r
-        ? { type: "Feature", geometry: { type: "LineString", coordinates: r.coords } }
+      const geojson = r ? { type: "Feature", geometry: { type: "LineString", coordinates: r.coords } }
         : { type: "FeatureCollection", features: [] };
       const isBest = Boolean(r && (!bestRouteId || r.id === bestRouteId));
-
       if (map.getSource(srcId)) {
         map.getSource(srcId).setData(geojson);
         if (map.getLayer(lyrId)) {
@@ -699,11 +640,7 @@
         map.addLayer({
           id: lyrId, type: "line", source: srcId,
           layout: { "line-join": "round", "line-cap": "round" },
-          paint: {
-            "line-color": ROUTE_COLORS[i],
-            "line-width": isBest ? 7 : 4.5,
-            "line-opacity": isBest ? 0.92 : 0.45
-          }
+          paint: { "line-color": ROUTE_COLORS[i], "line-width": isBest ? 7 : 4.5, "line-opacity": isBest ? 0.92 : 0.45 }
         }, map.getLayer("signals-circle") ? "signals-circle" : undefined);
       }
     }
@@ -713,7 +650,6 @@
     visibleSignalIds.clear();
     const sigArr = [...allSignals.values()];
     const minDistBySig = new Map();
-
     routesData.forEach(r => {
       const found = [];
       for (const sig of sigArr) {
@@ -721,10 +657,7 @@
         for (let k = 0; k < r.coords.length - 1; k++) {
           const a = r.coords[k], b = r.coords[k + 1];
           const m = ENG.pointToSegmentMetrics(sig.lat, sig.lng, a[1], a[0], b[1], b[0]);
-          if (m.dist < bestDist) {
-            bestDist = m.dist;
-            bestBaseSec = r.cumDur[k] + m.t * (r.cumDur[k + 1] - r.cumDur[k]);
-          }
+          if (m.dist < bestDist) { bestDist = m.dist; bestBaseSec = r.cumDur[k] + m.t * (r.cumDur[k + 1] - r.cumDur[k]); }
         }
         const prevMin = minDistBySig.get(sig.id) ?? Infinity;
         if (bestDist < prevMin) minDistBySig.set(sig.id, bestDist);
@@ -733,12 +666,9 @@
       found.sort((a, b) => a.baseSec - b.baseSec);
       r.matchedSignals = found;
     });
-
     sigArr.forEach(sig => {
       const d = minDistBySig.get(sig.id) ?? Infinity;
-      if (d <= DISPLAY_RADIUS_M || state.pinnedIds.has(sig.id) || sig.isManual) {
-        visibleSignalIds.add(sig.id);
-      }
+      if (d <= DISPLAY_RADIUS_M || state.pinnedIds.has(sig.id) || sig.isManual) visibleSignalIds.add(sig.id);
     });
   }
 
@@ -749,8 +679,16 @@
   };
 
   // =========================================================
-  // 2タップ自動計測（周期・青時間・オフセットの自動算出＆保存）
+  // 2タップ自動計測（青＋矢印の開始/終了も同時計測可能）
   // =========================================================
+  function resetMeasureState() {
+    measureState.sigId = null;
+    measureState.t1 = null;
+    measureState.tYellow = null;
+    measureState.tArrowStart = null;
+    measureState.tArrowEnd = null;
+  }
+
   window.handleMeasureGreen = function(sigId) {
     const sig = allSignals.get(sigId);
     if (!sig) return;
@@ -760,43 +698,56 @@
       measureState.sigId = sigId;
       measureState.t1 = now;
       measureState.tYellow = null;
-      setStatus(`「${sig.name}」の周期計測を開始しました。次に青になった瞬間に2回目を押してください`);
+      measureState.tArrowStart = null;
+      measureState.tArrowEnd = null;
+      setStatus(`「${sig.name}」の周期計測を開始しました。次の青で2回目を押してください`);
       openSignalPopup(sigId, false);
       return;
     }
 
     const cycle = Math.round(elapsedSec(measureState.t1, now));
     if (cycle < 25) {
-      setStatus(`間隔が短すぎます（${cycle}秒）。誤タップ防止のため25秒以上空けて次の青で押してください`);
+      setStatus(`間隔が短すぎます（${cycle}秒）。25秒以上空けて次の青で押してください`);
       return;
     }
     if (cycle > 360) {
-      measureState.sigId = null; measureState.t1 = null; measureState.tYellow = null;
-      setStatus(`計測時間が長すぎたためリセットしました（${cycle}秒）。最初からやり直してください`);
+      resetMeasureState();
+      setStatus(`計測時間が長すぎたためリセットしました（${cycle}秒）`);
       openSignalPopup(sigId, false);
       return;
     }
 
     let green, greenNote;
     if (measureState.tYellow !== null) {
-      const measuredGreen = Math.round(elapsedSec(measureState.t1, measureState.tYellow));
-      green = Math.max(5, Math.min(cycle - 5, measuredGreen));
-      greenNote = `青 ${green}秒(実測)`;
+      green = Math.max(0, Math.min(cycle - 5, Math.round(elapsedSec(measureState.t1, measureState.tYellow))));
+      greenNote = `青 ${green}s(実測)`;
+    } else if (sig.green === 0 && ENG.hasAnyArrow(sig)) {
+      green = 0;
+      greenNote = "青 0s(矢印専用)";
     } else {
       green = Math.max(5, Math.min(cycle - 5, Math.round(cycle * 0.42)));
-      greenNote = `青 ${green}秒(自動目安)`;
+      greenNote = `青 ${green}s(目安)`;
+    }
+
+    let arrowNote = "";
+    const ovUpdate = { mode: "fixed", cycle, green, calibrated: true };
+    if (measureState.tArrowStart !== null && measureState.tArrowEnd !== null) {
+      const aSec = Math.max(3, Math.min(cycle - 5, Math.round(elapsedSec(measureState.tArrowStart, measureState.tArrowEnd))));
+      sig.arrow1_sec = aSec;
+      if (!sig.arrow1_dirs || !sig.arrow1_dirs.length) sig.arrow1_dirs = ["R"];
+      ovUpdate.arrow1_sec = aSec;
+      ovUpdate.arrow1_dirs = sig.arrow1_dirs;
+      arrowNote = ` / 矢印${ENG.formatDirs(sig.arrow1_dirs)} ${aSec}s`;
     }
 
     const offset = Math.round(((now % cycle) + cycle) % cycle);
     sig.mode = "fixed"; sig.cycle = cycle; sig.green = green; sig.offset = offset; sig.calibrated = true;
-    state.sigOverrides[sigId] = {
-      ...(state.sigOverrides[sigId] || {}),
-      mode: "fixed", cycle, green, offset, calibrated: true
-    };
-    measureState.sigId = null; measureState.t1 = null; measureState.tYellow = null;
+    ovUpdate.offset = offset;
+    state.sigOverrides[sigId] = { ...(state.sigOverrides[sigId] || {}), ...ovUpdate };
 
+    resetMeasureState();
     persist();
-    setStatus(`「${sig.name}」を自動保存: 周期 ${cycle}秒 / ${greenNote} / オフセット ${offset}秒`);
+    setStatus(`「${sig.name}」自動保存: 周期${cycle}s / ${greenNote}${arrowNote}`);
     openSignalPopup(sigId, false);
   };
 
@@ -806,14 +757,68 @@
     const gSec = Math.round(elapsedSec(measureState.t1, now));
     if (gSec < 3) { setStatus("青開始から3秒以上経ってから押してください"); return; }
     measureState.tYellow = now;
-    setStatus(`青時間 ${gSec}秒 を記録しました。次に青になった瞬間に「2回目の青」を押してください`);
+    setStatus(`青時間 ${gSec}秒を記録しました。矢印が出たら「矢印開始」、そのままなら次の青で完了`);
+    openSignalPopup(sigId, false);
+  };
+
+  window.handleMeasureArrow = function(sigId) {
+    if (measureState.sigId !== sigId || measureState.t1 === null) return;
+    const now = ENG.getNowSec();
+    if (measureState.tArrowStart === null || measureState.tArrowEnd !== null) {
+      measureState.tArrowStart = now;
+      measureState.tArrowEnd = null;
+      setStatus("赤時矢印の計測を開始しました。矢印が消えた瞬間に「矢印終了」を押してください");
+    } else {
+      const aSec = Math.round(elapsedSec(measureState.tArrowStart, now));
+      if (aSec < 2) { setStatus("矢印開始から2秒以上経ってから押してください"); return; }
+      measureState.tArrowEnd = now;
+      setStatus(`矢印時間 ${aSec}秒を記録しました。次の青で「2回目の青！」を押して保存してください`);
+    }
     openSignalPopup(sigId, false);
   };
 
   window.cancelMeasure = function(sigId) {
-    measureState.sigId = null; measureState.t1 = null; measureState.tYellow = null;
+    resetMeasureState();
     setStatus("周期の自動計測を中止しました");
     if (sigId) openSignalPopup(sigId, false);
+  };
+
+  // =========================================================
+  // 矢印方向・進行方向の即時切替
+  // =========================================================
+  window.setPassDir = function(sigId, dir) {
+    const sig = allSignals.get(sigId);
+    if (!sig) return;
+    sig.pass_dir = dir;
+    state.sigOverrides[sigId] = { ...(state.sigOverrides[sigId] || {}), pass_dir: dir };
+    persist();
+    setStatus(`「${sig.name}」の進行方向を「${ENG.DIR_LABEL[dir]}」に変更しました`);
+    openSignalPopup(sigId, false);
+  };
+
+  window.toggleArrowDir = function(sigId, slot, dir) {
+    const sig = allSignals.get(sigId);
+    if (!sig) return;
+    const dirsKey = slot === 1 ? "arrow1_dirs" : "arrow2_dirs";
+    const secKey = slot === 1 ? "arrow1_sec" : "arrow2_sec";
+    const set = new Set(sig[dirsKey] || []);
+    if (set.has(dir)) set.delete(dir);
+    else set.add(dir);
+    const nextDirs = ENG.normalizeDirs([...set]);
+    sig[dirsKey] = nextDirs;
+    // 初めて方向をONにしたとき秒数が0なら、一般的な12秒を自動で入れる
+    if (nextDirs.length > 0 && (!sig[secKey] || sig[secKey] <= 0)) {
+      sig[secKey] = 12;
+    }
+    sig.calibrated = true;
+    state.sigOverrides[sigId] = {
+      ...(state.sigOverrides[sigId] || {}),
+      [dirsKey]: nextDirs,
+      [secKey]: sig[secKey],
+      calibrated: true
+    };
+    persist();
+    openSignalPopup(sigId, false, true);
   };
 
   // =========================================================
@@ -848,16 +853,14 @@
   window.switchSignalMode = function(sigId, mode) {
     const sig = allSignals.get(sigId);
     if (!sig) return;
-    if (mode === "actuated" && measureState.sigId === sigId) {
-      measureState.sigId = null; measureState.t1 = null; measureState.tYellow = null;
-    }
+    if (mode === "actuated" && measureState.sigId === sigId) resetMeasureState();
     sig.mode = mode; sig.calibrated = true;
     state.sigOverrides[sigId] = { ...(state.sigOverrides[sigId] || {}), mode, calibrated: true };
     persist();
     openSignalPopup(sigId, false);
   };
 
-  window.openSignalPopup = function(sigId, panToSig = false) {
+  window.openSignalPopup = function(sigId, panToSig = false, keepDetailsOpen = false) {
     const sig = allSignals.get(sigId);
     if (!sig) return;
     if (panToSig) {
@@ -868,11 +871,25 @@
     const isAct = sig.mode === "actuated";
     const isMeasuringThis = !isAct && measureState.sigId === sigId && measureState.t1 !== null;
 
+    // 自分の進行方向ボタン（定周期の矢印判定に使用）
+    const passDirHtml = !isAct ? `
+      <div style="font-size:11px;color:#475569;font-weight:700;margin-top:2px;">この交差点での自分の進行方向</div>
+      <div class="dir-row">
+        ${ENG.DIR_ORDER.map(d => `
+          <button class="dir-btn ${sig.pass_dir === d ? "active-pass" : ""}" onclick="setPassDir('${sigId}','${d}')">
+            ${ENG.DIR_LABEL[d]}
+          </button>`).join("")}
+      </div>` : "";
+
     let measureBoxHtml = "";
     if (!isAct) {
       if (isMeasuringThis) {
         const recordedGreen = measureState.tYellow !== null
           ? Math.round(elapsedSec(measureState.t1, measureState.tYellow)) : null;
+        const arrowRunning = measureState.tArrowStart !== null && measureState.tArrowEnd === null;
+        const recordedArrow = (measureState.tArrowStart !== null && measureState.tArrowEnd !== null)
+          ? Math.round(elapsedSec(measureState.tArrowStart, measureState.tArrowEnd)) : null;
+
         measureBoxHtml = `
           <div style="background:#fefce8;border:1.5px solid #eab308;border-radius:9px;padding:8px;margin-bottom:7px;">
             <div id="measure-live-${sigId}" style="font-size:11.5px;font-weight:700;color:#854d0e;margin-bottom:6px;">
@@ -881,12 +898,15 @@
             <button class="btn compact green" style="width:100%;margin-bottom:5px;" onclick="handleMeasureGreen('${sigId}')">
               2回目の青！（計算して保存）
             </button>
-            <div class="btn-row">
+            <div class="btn-row" style="margin-bottom:5px;">
               <button class="btn compact secondary" style="flex:1;" onclick="handleMeasureYellow('${sigId}')">
-                ${recordedGreen !== null ? `黄/赤 記録済(${recordedGreen}s)` : "(任意) 今、黄/赤"}
+                ${recordedGreen !== null ? `黄/赤済(${recordedGreen}s)` : "(任意) 今、黄/赤"}
               </button>
-              <button class="btn compact danger" onclick="cancelMeasure('${sigId}')">中止</button>
+              <button class="btn compact ${arrowRunning ? "accent" : "secondary"}" style="flex:1;" onclick="handleMeasureArrow('${sigId}')">
+                ${arrowRunning ? "矢印終了！" : (recordedArrow !== null ? `矢印済(${recordedArrow}s)` : "(任意) 矢印開始")}
+              </button>
             </div>
+            <button class="btn compact danger" style="width:100%;" onclick="cancelMeasure('${sigId}')">計測を中止</button>
           </div>`;
       } else {
         measureBoxHtml = `
@@ -897,6 +917,22 @@
           </div>`;
       }
     }
+
+    const renderArrowSlot = (slot, title, dirs, sec) => `
+      <div class="arrow-card">
+        <div class="arrow-card-head">
+          <span>${title}</span>
+          <span style="display:flex;align-items:center;gap:4px;">
+            <input id="ed-a${slot}sec-${sigId}" class="arrow-sec-input" type="number" min="0" max="120" value="${sec}" /> 秒
+          </span>
+        </div>
+        <div class="dir-row" style="margin:0;">
+          ${ENG.DIR_ORDER.map(d => `
+            <button class="dir-btn ${dirs.includes(d) ? "active" : ""}" onclick="toggleArrowDir('${sigId}',${slot},'${d}')">
+              ${ENG.DIR_LABEL[d]}
+            </button>`).join("")}
+        </div>
+      </div>`;
 
     const fields = isAct ? `
       <div class="popup-grid">
@@ -913,8 +949,11 @@
         <label>名称<input id="ed-name-${sigId}" type="text" value="${escapeHtml(sig.name)}" /></label>
         <label>混雑度<input id="ed-rho-${sigId}" type="number" step="0.05" value="${sig.base_rho}" /></label>
         <label>周期(秒)<input id="ed-cyc-${sigId}" type="number" value="${sig.cycle}" /></label>
-        <label>青時間(秒)<input id="ed-grn-${sigId}" type="number" value="${sig.green}" /></label>
-      </div>`;
+        <label>青時間(0=矢印のみ)<input id="ed-grn-${sigId}" type="number" min="0" value="${sig.green}" /></label>
+      </div>
+      ${renderArrowSlot(1, "赤時矢印1（青の直後）", sig.arrow1_dirs, sig.arrow1_sec)}
+      ${renderArrowSlot(2, "赤時矢印2（任意・矢印1の後）", sig.arrow2_dirs, sig.arrow2_sec)}
+    `;
 
     const html = `
       <div class="popup-box">
@@ -923,7 +962,8 @@
           <button class="seg-btn ${!isAct ? "active-fixed" : ""}" onclick="switchSignalMode('${sigId}','fixed')">定周期</button>
           <button class="seg-btn ${isAct ? "active-actuated" : ""}" onclick="switchSignalMode('${sigId}','actuated')">半感応（センサー）</button>
         </div>
-        <div id="popup-live-${sigId}" style="margin-bottom:8px;">計算中...</div>
+        <div id="popup-live-${sigId}" style="margin-bottom:6px;">計算中...</div>
+        ${passDirHtml}
         ${measureBoxHtml}
         <div class="btn-row" style="margin-bottom:6px;">
           ${!isAct && !isMeasuringThis ? `<button class="btn compact accent" style="flex:1;" onclick="calibrateGreen('${sigId}')">位相のみ補正（今青）</button>` : ""}
@@ -931,16 +971,16 @@
             ${isPinned ? "ウォッチ解除" : "★ウォッチ登録"}
           </button>
         </div>
-        <details>
-          <summary style="cursor:pointer;font-size:12px;color:#475569;padding:4px 0;">詳細パラメータを編集</summary>
+        <details ${keepDetailsOpen ? "open" : ""}>
+          <summary style="cursor:pointer;font-size:12px;color:#475569;padding:4px 0;">詳細・赤時矢印パラメータを編集</summary>
           ${fields}
-          <button class="btn compact green" style="width:100%;" onclick="saveSignalEdit('${sigId}')">設定を保存</button>
+          <button class="btn compact green" style="width:100%;margin-top:4px;" onclick="saveSignalEdit('${sigId}')">設定を保存</button>
         </details>
       </div>`;
 
     if (activePopup) activePopup.remove();
     activePopupSigId = sigId;
-    activePopup = new maplibregl.Popup({ offset: 14, maxWidth: "295px" })
+    activePopup = new maplibregl.Popup({ offset: 14, maxWidth: "305px" })
       .setLngLat([sig.lng, sig.lat]).setHTML(html).addTo(map);
     activePopup.on("close", () => { activePopupSigId = null; activePopup = null; });
     updateAll();
@@ -984,12 +1024,23 @@
       ENG.clearActuatedCache();
     } else {
       const cycle = Math.max(25, Number(document.getElementById(`ed-cyc-${sigId}`)?.value || sig.cycle));
-      const green = Math.max(5, Math.min(cycle - 5, Number(document.getElementById(`ed-grn-${sigId}`)?.value || sig.green)));
+      const green = Math.max(0, Math.min(cycle - 5, Number(document.getElementById(`ed-grn-${sigId}`)?.value ?? sig.green)));
       const rho = Math.max(0.05, Math.min(0.85, Number(document.getElementById(`ed-rho-${sigId}`)?.value || sig.base_rho)));
-      Object.assign(sig, { cycle, green, base_rho: rho });
-      state.sigOverrides[sigId] = { ...(state.sigOverrides[sigId] || {}), mode: "fixed", name: sig.name, cycle, green, base_rho: rho, calibrated: true };
+      const a1Sec = Math.max(0, Math.min(cycle - 5, Number(document.getElementById(`ed-a1sec-${sigId}`)?.value ?? sig.arrow1_sec)));
+      const a2Sec = Math.max(0, Math.min(cycle - 5, Number(document.getElementById(`ed-a2sec-${sigId}`)?.value ?? sig.arrow2_sec)));
+      Object.assign(sig, { cycle, green, base_rho: rho, arrow1_sec: a1Sec, arrow2_sec: a2Sec });
+      state.sigOverrides[sigId] = {
+        ...(state.sigOverrides[sigId] || {}),
+        mode: "fixed", name: sig.name, cycle, green, base_rho: rho,
+        pass_dir: sig.pass_dir,
+        arrow1_dirs: sig.arrow1_dirs, arrow1_sec: a1Sec,
+        arrow2_dirs: sig.arrow2_dirs, arrow2_sec: a2Sec,
+        calibrated: true
+      };
     }
-    persist(); openSignalPopup(sigId, false);
+    persist();
+    setStatus(`「${sig.name}」の設定を保存しました`);
+    openSignalPopup(sigId, false, false);
   };
 
   // =========================================================
@@ -1022,8 +1073,7 @@
     const item = { name, lat: state.goalPos[0], lng: state.goalPos[1] };
     const i = state.presets.findIndex(p => p.name === name);
     if (i >= 0) state.presets[i] = item; else state.presets.push(item);
-    state.goalName = name;
-    input.value = "";
+    state.goalName = name; input.value = "";
     persist(); renderPresets();
     setStatus(`「${name}」をプリセット保存しました`);
     updateAll();
@@ -1176,15 +1226,12 @@
         state.manualStart = false; state.currentPos = next;
         startMarker.setLngLat(toLngLat(next));
 
-        // 走行中（約10km/h以上）は車体の磁気影響を避けてGPS進行方向を優先
         const spd = typeof pos.coords.speed === "number" && !Number.isNaN(pos.coords.speed) ? pos.coords.speed : 0;
         headingState.gpsSpeedMps = spd;
         if (typeof pos.coords.heading === "number" && !Number.isNaN(pos.coords.heading) && spd >= 2.8) {
           headingState.gpsHeading = pos.coords.heading;
           headingState.lastGpsHeadingMs = Date.now();
-          if (headingState.enabled) {
-            applyHeadingToMap(pos.coords.heading, true);
-          }
+          if (headingState.enabled) applyHeadingToMap(pos.coords.heading, true);
         } else if (headingState.enabled && moved > 6) {
           map.easeTo({ center: toLngLat(next), duration: 250 });
         }
@@ -1240,19 +1287,15 @@
   }
   updateCongLabel();
   congSlider.addEventListener("input", e => {
-    state.autoTimeCong = false;
-    state.congScale = parseFloat(e.target.value);
-    updateCongLabel();
-    updateAll();
+    state.autoTimeCong = false; state.congScale = parseFloat(e.target.value);
+    updateCongLabel(); updateAll();
   });
   congSlider.addEventListener("change", persist);
 
   function evaluateRouteAt(r, depSec, nowSec, prof) {
     const routeCong = state.autoTimeCong
-      ? state.congScale * (r.isArterial ? prof.arterialFactor : prof.bypassFactor)
-      : state.congScale;
+      ? state.congScale * (r.isArterial ? prof.arterialFactor : prof.bypassFactor) : state.congScale;
     const travelFactor = (0.85 + 0.15 * state.congScale) * (r.isArterial ? prof.arterialFactor : prof.bypassFactor);
-
     let cumWait = 0, extraRisk = 0, hasActuated = false;
     const sigResults = [];
     r.matchedSignals.forEach(ms => {
@@ -1264,8 +1307,22 @@
       if (ev.isActuated) { hasActuated = true; extraRisk += Math.max(0, ev.p90Sec - ev.waitSec); }
       sigResults.push({ sig, ev, etaSec: arriveT - depSec });
     });
-    const totalSec = r.baseDuration * travelFactor + cumWait;
-    return { route: r, totalSec, totalWait: cumWait, extraRisk, hasActuated, sigResults, travelFactor };
+    return { route: r, totalSec: r.baseDuration * travelFactor + cumWait, totalWait: cumWait, extraRisk, hasActuated, sigResults };
+  }
+
+  function arrowSummaryText(sig) {
+    const parts = [];
+    if (sig.arrow1_sec > 0 && sig.arrow1_dirs?.length) parts.push(`${ENG.formatDirs(sig.arrow1_dirs)}${sig.arrow1_sec}s`);
+    if (sig.arrow2_sec > 0 && sig.arrow2_dirs?.length) parts.push(`${ENG.formatDirs(sig.arrow2_dirs)}${sig.arrow2_sec}s`);
+    return parts.join("・");
+  }
+
+  function signalTagsHtml(sig) {
+    if (sig.mode === "actuated") return '<span class="tag-act">半感応</span>';
+    let h = "";
+    if (ENG.hasAnyArrow(sig)) h += `<span class="tag-arrow">矢印(${ENG.DIR_SYMBOL[sig.pass_dir]})</span>`;
+    if (sig.calibrated) h += '<span class="tag-cal">補正済</span>';
+    return h;
   }
 
   // =========================================================
@@ -1286,19 +1343,15 @@
     const routeArrivalMap = new Map();
     const summaries = routesData.map(r => {
       const res = evaluateRouteAt(r, nowSec, nowSec, prof);
-      res.sigResults.forEach(info => {
-        if (!routeArrivalMap.has(info.sig.id)) routeArrivalMap.set(info.sig.id, info);
-      });
+      res.sigResults.forEach(info => { if (!routeArrivalMap.has(info.sig.id)) routeArrivalMap.set(info.sig.id, info); });
       return res;
     });
 
     let bestNow = null;
     if (summaries.length) {
       bestNow = summaries.reduce((a, b) => (a.totalSec <= b.totalSec ? a : b));
-      const etaTxt = formatArrivalClock(bestNow.totalSec);
       document.getElementById("hudMain").textContent =
-        `最速 ${Math.floor(bestNow.totalSec / 60)}分${Math.round(bestNow.totalSec % 60)}秒（${etaTxt} / 信号待 ${Math.round(bestNow.totalWait)}秒）`;
-
+        `最速 ${Math.floor(bestNow.totalSec / 60)}分${Math.round(bestNow.totalSec % 60)}秒（${formatArrivalClock(bestNow.totalSec)} / 信号待 ${Math.round(bestNow.totalWait)}秒）`;
       if (bestNow.route.id !== lastBestRouteId) {
         lastBestRouteId = bestNow.route.id;
         drawRouteLayers(lastBestRouteId);
@@ -1316,11 +1369,9 @@
           }
         }
       }
-      if (bestOffset > 0) {
-        timingAdvice = `<b>+${bestOffset}秒後出発</b>（${bestFutureName}）だと信号待ち減で <b>約${Math.round(bestNow.totalSec - bestFutureTotal)}秒短縮</b>`;
-      } else {
-        timingAdvice = `<b>今すぐ出発</b>が最もスムーズなタイミングです`;
-      }
+      timingAdvice = bestOffset > 0
+        ? `<b>+${bestOffset}秒後出発</b>（${bestFutureName}）だと信号待ち減で <b>約${Math.round(bestNow.totalSec - bestFutureTotal)}秒短縮</b>`
+        : `<b>今すぐ出発</b>が最もスムーズなタイミングです`;
     }
 
     if (map.getSource("all-signals")) {
@@ -1359,9 +1410,10 @@
         entry = { marker: new maplibregl.Marker({ element: el, offset: [0, -28] }).setLngLat([sig.lng, sig.lat]).addTo(map), el };
         badgeMarkers.set(id, entry);
       }
+      const dirTag = ENG.hasAnyArrow(sig) ? ` [${ENG.DIR_SYMBOL[sig.pass_dir]}]` : "";
       entry.el.innerHTML = info.ev.isActuated
         ? `<div class="name">★ ${escapeHtml(sig.name)} [半感応]</div><div>${pre}着(${Math.round(info.etaSec)}s後):<span class="dot dot-actuated"></span>平均${Math.round(info.ev.waitSec)}s/P90:${Math.round(info.ev.p90Sec)}s</div>`
-        : `<div class="name">★ ${escapeHtml(sig.name)}</div><div>今:<span class="dot ${info.ev.nowCls}"></span>${info.ev.nowText}</div><div>${pre}着(${Math.round(info.etaSec)}s後):<span class="dot ${info.ev.arrCls}"></span>${info.ev.arrText} 待${Math.round(info.ev.waitSec)}s</div>`;
+        : `<div class="name">★ ${escapeHtml(sig.name)}${dirTag}</div><div>今:<span class="dot ${info.ev.nowCls}"></span>${info.ev.nowText}</div><div>${pre}着(${Math.round(info.etaSec)}s後):<span class="dot ${info.ev.arrCls}"></span>${info.ev.arrText} 待${Math.round(info.ev.waitSec)}s</div>`;
     });
 
     if (activePopupSigId && allSignals.has(activePopupSigId)) {
@@ -1374,17 +1426,23 @@
           info = { etaSec: est, ev: ENG.evaluateSignal(nowSec, nowSec + est, sig, state.congScale) };
           tag = "現在地から概算到達";
         }
+        const aSummary = arrowSummaryText(sig);
         liveEl.innerHTML = info.ev.isActuated
           ? `<span class="tag-act" style="margin-left:0;">半感応</span> 主道路 青 ${sig.min_main_green}〜${sig.max_main_green}s<br><b>${tag}（${Math.round(info.etaSec)}秒後）：</b><br>平均待 <b>約${Math.round(info.ev.waitSec)}秒</b> ／ P90 <b>約${Math.round(info.ev.p90Sec)}秒</b>`
-          : `周期 ${sig.cycle}s / 青 ${sig.green}s / オフセット ${sig.offset}s ${sig.calibrated ? '<span class="tag-cal">補正済</span>' : ""}<br><b>今：</b><span class="dot ${info.ev.nowCls}"></span>${info.ev.nowText}<br><b>${tag}（${Math.round(info.etaSec)}秒後）：</b><span class="dot ${info.ev.arrCls}"></span>${info.ev.arrText}（待 約${Math.round(info.ev.waitSec)}秒）`;
+          : `周期 ${sig.cycle}s / 青 ${sig.green}s${aSummary ? ` / 矢印 ${aSummary}` : ""} ${sig.calibrated ? '<span class="tag-cal">補正済</span>' : ""}<br><b>今：</b><span class="dot ${info.ev.nowCls}"></span>${info.ev.nowText}<br><b>${tag}（${Math.round(info.etaSec)}秒後）：</b><span class="dot ${info.ev.arrCls}"></span>${info.ev.arrText}（待 約${Math.round(info.ev.waitSec)}秒）`;
       }
       if (measureState.sigId === activePopupSigId && measureState.t1 !== null) {
         const mEl = document.getElementById(`measure-live-${activePopupSigId}`);
         if (mEl) {
           const sec = Math.floor(elapsedSec(measureState.t1, nowSec));
-          const gTxt = measureState.tYellow !== null
-            ? `（青 ${Math.round(elapsedSec(measureState.t1, measureState.tYellow))}秒 記録済）` : "";
-          mEl.textContent = `⏱ 計測中: ${sec}秒経過${gTxt} — 次の青でタップ`;
+          const notes = [];
+          if (measureState.tYellow !== null) notes.push(`青${Math.round(elapsedSec(measureState.t1, measureState.tYellow))}s`);
+          if (measureState.tArrowStart !== null && measureState.tArrowEnd === null) {
+            notes.push(`矢印計測中 ${Math.floor(elapsedSec(measureState.tArrowStart, nowSec))}s`);
+          } else if (measureState.tArrowEnd !== null) {
+            notes.push(`矢印${Math.round(elapsedSec(measureState.tArrowStart, measureState.tArrowEnd))}s`);
+          }
+          mEl.textContent = `⏱ 計測中: ${sec}秒経過${notes.length ? `（${notes.join(" / ")}）` : ""} — 次の青でタップ`;
         }
       }
     }
@@ -1404,7 +1462,7 @@
             ? `<span class="dot dot-actuated"></span>半感応 ｜ ${pre}(${Math.round(info.etaSec)}s後): <b>平均待${Math.round(info.ev.waitSec)}s</b> (P90:${Math.round(info.ev.p90Sec)}s)`
             : `今: <span class="dot ${info.ev.nowCls}"></span>${info.ev.nowText} ｜ ${pre}(${Math.round(info.etaSec)}s後): <span class="dot ${info.ev.arrCls}"></span>${info.ev.arrText} <b>待${Math.round(info.ev.waitSec)}s</b>`;
           return `<div class="sig-row" onclick="openSignalPopup('${sig.id}',true)">
-            <div class="sig-row-head"><span>★ ${escapeHtml(sig.name)}${sig.mode === "actuated" ? '<span class="tag-act">半感応</span>' : (sig.calibrated ? '<span class="tag-cal">補正済</span>' : "")}</span></div>
+            <div class="sig-row-head"><span>★ ${escapeHtml(sig.name)}${signalTagsHtml(sig)}</span></div>
             <div>${line}</div>
             <div class="watch-actions" onclick="event.stopPropagation()">
               ${sig.mode !== "actuated" ? `<button class="btn compact accent" style="flex:1;" onclick="calibrateGreen('${sig.id}')">今、青になった！</button>` : ""}
@@ -1433,18 +1491,17 @@
       const diffSec = Math.round(s.totalSec - bestTotal);
       const diffTag = isBest ? `<span class="badge-best">最速予想</span>` : `<span style="font-size:11px;color:#64748b;font-weight:700;">+${diffSec}秒</span>`;
       const riskNote = s.hasActuated ? ` / 感応上振れ +${Math.round(s.extraRisk)}s` : "";
-      const etaTxt = formatArrivalClock(s.totalSec);
       const rows = s.sigResults.length ? s.sigResults.map(r => {
         const detail = r.ev.isActuated
           ? `<span class="dot dot-actuated"></span>半感応 ｜ 着(${Math.round(r.etaSec)}s後): <b>平均待${Math.round(r.ev.waitSec)}s</b> (P90:${Math.round(r.ev.p90Sec)}s)`
           : `今: <span class="dot ${r.ev.nowCls}"></span>${r.ev.nowText} ｜ 着(${Math.round(r.etaSec)}s後): <span class="dot ${r.ev.arrCls}"></span>${r.ev.arrText} <b>待${Math.round(r.ev.waitSec)}s</b>`;
         return `<div class="sig-row" onclick="openSignalPopup('${r.sig.id}',true)">
-          <div class="sig-row-head"><span>${escapeHtml(r.sig.name)}${r.sig.mode === "actuated" ? '<span class="tag-act">半感応</span>' : (r.sig.calibrated ? '<span class="tag-cal">補正済</span>' : "")}</span>${state.pinnedIds.has(r.sig.id) ? '<span class="tag-pin">★</span>' : ""}</div>
+          <div class="sig-row-head"><span>${escapeHtml(r.sig.name)}${signalTagsHtml(r.sig)}</span>${state.pinnedIds.has(r.sig.id) ? '<span class="tag-pin">★</span>' : ""}</div>
           ${detail}</div>`;
       }).join("") : `<div class="hint" style="padding-top:4px;">ルート上に信号がありません。右上の「信号取得」を押してください。</div>`;
       return `<div class="card route-card ${isBest ? "best" : ""}" style="border-left-color:${s.route.color};">
         <div class="route-title"><span>${s.route.name}（${(s.route.distance / 1000).toFixed(1)}km・信号${s.sigResults.length}基）</span>${diffTag}</div>
-        <div class="route-meta">予想所要: <b>${Math.floor(s.totalSec / 60)}分${Math.round(s.totalSec % 60)}秒</b>（${etaTxt} / 信号待 ${Math.round(s.totalWait)}秒${riskNote}）</div>
+        <div class="route-meta">予想所要: <b>${Math.floor(s.totalSec / 60)}分${Math.round(s.totalSec % 60)}秒</b>（${formatArrivalClock(s.totalSec)} / 信号待 ${Math.round(s.totalWait)}秒${riskNote}）</div>
         ${rows}</div>`;
     }).join("");
 
