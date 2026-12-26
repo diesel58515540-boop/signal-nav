@@ -11,7 +11,17 @@
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
 <title>信号予測ナビ（iPhone最適化版）</title>
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
-<link href="style.css" rel="stylesheet" />
+<link href="style.css?v=20261227" rel="stylesheet" />
+<script>
+window.addEventListener("error", function(e) {
+  var sub = document.getElementById("hudSub");
+  if (sub) {
+    var file = e.filename ? e.filename.split("/").pop().split("?")[0] : "";
+    sub.style.color = "#fca5a5";
+    sub.textContent = "エラー: " + (e.message || "読込失敗") + (file ? " (" + file + ":" + e.lineno + ")" : "");
+  }
+});
+</script>
 </head>
 <body>
 
@@ -46,7 +56,7 @@
 <div id="sheet" class="state-mid">
   <div id="sheetHandle" onclick="cycleSheetSize()">
     <div class="grabber"></div>
-    <div id="handleHint" class="handle-hint">タップでサイズ切替（地図広く / 標準 / 全画面）</div>
+    <div id="handleHint" class="handle-hint">上下スワイプでサイズ変更</div>
   </div>
 
   <div class="tabs">
@@ -139,9 +149,9 @@
 </div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="engine.js"></script>
-<script src="storage.js"></script>
-<script src="manual.js"></script>
-<script src="app.js"></script>
+<script src="engine.js?v=20261227"></script>
+<script src="storage.js?v=20261227"></script>
+<script src="manual.js?v=20261227"></script>
+<script src="app.js?v=20261227"></script>
 </body>
 </html>
