@@ -15,12 +15,31 @@ window.SN_ENGINE = (() => {
     default_cooldown_prob: 0.20
   };
 
+  // 交差点ごとの時間帯サイクル定義
+  const TIME_SLOTS = [
+    { id: "morning", label: "朝ピーク", short: "朝", range: "6:30-9:30" },
+    { id: "daytime", label: "日中・他", short: "日中", range: "その他" },
+    { id: "evening", label: "夕ピーク", short: "夕", range: "16:30-19:30" }
+  ];
+  const SLOT_IDS = TIME_SLOTS.map(s => s.id);
+
   const LAT_STEP = 0.025;
   const LNG_STEP = 0.030;
   const DIR_ORDER = ["L", "S", "R"];
   const DIR_SYMBOL = { L: "←", S: "↑", R: "→" };
   const DIR_LABEL = { L: "←左折", S: "↑直進", R: "→右折" };
   const actuatedCache = new Map();
+
+  function getSignalTimeSlot(date = new Date()) {
+    const mins = date.getHours() * 60 + date.getMinutes();
+    if (mins >= 6 * 60 + 30 && mins < 9 * 60 + 30) return "morning";
+    if (mins >= 16 * 60 + 30 && mins < 19 * 60 + 30) return "evening";
+    return "daytime";
+  }
+
+  function getSlotMeta(slotId) {
+    return TIME_SLOTS.find(s => s.id === slotId) || TIME_SLOTS[1];
+  }
 
   function normalizeDirs(arr) {
     if (!Array.isArray(arr)) return [];
@@ -149,27 +168,58 @@ window.SN_ENGINE = (() => {
     return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
   }
 
+  function sanitizeProfileEntry(raw, fallback) {
+    if (!raw || typeof raw !== "object") return null;
+    return {
+      cycle: Number(raw.cycle ?? fallback.cycle),
+      green: Number(raw.green ?? fallback.green),
+      yellow: Number(raw.yellow ?? fallback.yellow),
+      offset: Number(raw.offset ?? fallback.offset),
+      base_rho: Number(raw.base_rho ?? fallback.base_rho),
+      arrow1_dirs: normalizeDirs(raw.arrow1_dirs ?? fallback.arrow1_dirs),
+      arrow1_sec: Math.max(0, Number(raw.arrow1_sec ?? fallback.arrow1_sec)),
+      arrow2_dirs: normalizeDirs(raw.arrow2_dirs ?? fallback.arrow2_dirs),
+      arrow2_sec: Math.max(0, Number(raw.arrow2_sec ?? fallback.arrow2_sec)),
+      calibrated: Boolean(raw.calibrated ?? true)
+    };
+  }
+
   function buildSignalObj(base, overridesMap) {
     const ov = overridesMap[base.id] || {};
     const defaultOffset = hashStr(base.id) % DEFAULTS.default_cycle;
+    const baseTiming = {
+      cycle: Number(ov.cycle ?? DEFAULTS.default_cycle),
+      green: Number(ov.green ?? DEFAULTS.default_green),
+      yellow: Number(ov.yellow ?? DEFAULTS.default_yellow),
+      offset: Number(ov.offset ?? defaultOffset),
+      base_rho: Number(ov.base_rho ?? DEFAULTS.default_rho),
+      arrow1_dirs: normalizeDirs(ov.arrow1_dirs),
+      arrow1_sec: Math.max(0, Number(ov.arrow1_sec ?? 0)),
+      arrow2_dirs: normalizeDirs(ov.arrow2_dirs),
+      arrow2_sec: Math.max(0, Number(ov.arrow2_sec ?? 0))
+    };
+
+    const profiles = {};
+    if (ov.profiles && typeof ov.profiles === "object") {
+      SLOT_IDS.forEach(sid => {
+        if (ov.profiles[sid]) {
+          profiles[sid] = sanitizeProfileEntry(ov.profiles[sid], baseTiming);
+        }
+      });
+    } else if (ov.calibrated && ov.mode !== "actuated") {
+      // 旧バージョンの補正済みデータは「日中・他」へ自動移行して全時間帯へフォールバックさせる
+      profiles.daytime = sanitizeProfileEntry(baseTiming, baseTiming);
+    }
+
     return {
       id: base.id,
       name: ov.name || base.name || "信号交差点",
       lat: base.lat,
       lng: base.lng,
       mode: ov.mode === "actuated" ? "actuated" : "fixed",
-      cycle: Number(ov.cycle ?? DEFAULTS.default_cycle),
-      green: Number(ov.green ?? DEFAULTS.default_green),
-      yellow: Number(ov.yellow ?? DEFAULTS.default_yellow),
-      offset: Number(ov.offset ?? defaultOffset),
-      base_rho: Number(ov.base_rho ?? DEFAULTS.default_rho),
-      // 矢印信号・自分の進行方向（L:左折, S:直進, R:右折）
+      ...baseTiming,
       pass_dir: DIR_ORDER.includes(ov.pass_dir) ? ov.pass_dir : "S",
-      arrow1_dirs: normalizeDirs(ov.arrow1_dirs),
-      arrow1_sec: Math.max(0, Number(ov.arrow1_sec ?? 0)),
-      arrow2_dirs: normalizeDirs(ov.arrow2_dirs),
-      arrow2_sec: Math.max(0, Number(ov.arrow2_sec ?? 0)),
-      // 半感応パラメータ
+      profiles,
       detect_delay: Number(ov.detect_delay ?? DEFAULTS.default_detect_delay),
       clearance: Number(ov.clearance ?? DEFAULTS.default_clearance),
       min_main_green: Number(ov.min_main_green ?? DEFAULTS.default_min_main_green),
@@ -177,16 +227,72 @@ window.SN_ENGINE = (() => {
       gap_threshold: Number(ov.gap_threshold ?? DEFAULTS.default_gap_threshold),
       base_arrival_rate: Number(ov.base_arrival_rate ?? DEFAULTS.default_arrival_rate),
       cooldown_prob: Number(ov.cooldown_prob ?? DEFAULTS.default_cooldown_prob),
-      calibrated: Boolean(ov.calibrated),
+      calibrated: Boolean(ov.calibrated || Object.keys(profiles).length > 0),
       isManual: Boolean(base.isManual),
       fromStatic: Boolean(base.fromStatic)
     };
   }
 
-  // 1サイクル内の全フェーズ（青 → 黄 → 赤+矢印1 → 黄 → 赤+矢印2 → 黄 → 赤）を構築
-  function buildPhaseTimeline(sig) {
-    const C = Math.max(25, Number(sig.cycle || 120));
-    const y = Math.max(1, Number(sig.yellow || 3));
+  // 指定した時刻（または時間帯スロットID）に適用されるサイクル設定を解決する
+  function resolveSignalProfile(sig, slotOrDate = new Date()) {
+    const requestedSlot = typeof slotOrDate === "string" && SLOT_IDS.includes(slotOrDate)
+      ? slotOrDate
+      : getSignalTimeSlot(slotOrDate instanceof Date ? slotOrDate : new Date());
+
+    const profiles = sig.profiles || {};
+    let chosen = null;
+    let usedSlot = null;
+    let isFallback = false;
+
+    if (profiles[requestedSlot]) {
+      chosen = profiles[requestedSlot];
+      usedSlot = requestedSlot;
+      isFallback = false;
+    } else if (profiles.daytime) {
+      chosen = profiles.daytime;
+      usedSlot = "daytime";
+      isFallback = true;
+    } else {
+      const anyKey = SLOT_IDS.find(k => Boolean(profiles[k]));
+      if (anyKey) {
+        chosen = profiles[anyKey];
+        usedSlot = anyKey;
+        isFallback = true;
+      }
+    }
+
+    const base = chosen || sig;
+    return {
+      ...sig,
+      cycle: Number(base.cycle ?? sig.cycle),
+      green: Number(base.green ?? sig.green),
+      yellow: Number(base.yellow ?? sig.yellow),
+      offset: Number(base.offset ?? sig.offset),
+      base_rho: Number(base.base_rho ?? sig.base_rho),
+      arrow1_dirs: normalizeDirs(base.arrow1_dirs ?? sig.arrow1_dirs),
+      arrow1_sec: Math.max(0, Number(base.arrow1_sec ?? sig.arrow1_sec)),
+      arrow2_dirs: normalizeDirs(base.arrow2_dirs ?? sig.arrow2_dirs),
+      arrow2_sec: Math.max(0, Number(base.arrow2_sec ?? sig.arrow2_sec)),
+      calibrated: Boolean(chosen ? chosen.calibrated : sig.calibrated),
+      requestedSlot,
+      usedSlot,
+      hasOwnSlot: Boolean(profiles[requestedSlot]),
+      isFallback
+    };
+  }
+
+  function countSavedSlots(sig) {
+    return SLOT_IDS.filter(k => Boolean(sig.profiles && sig.profiles[k])).length;
+  }
+
+  function hasAnyArrow(effSig) {
+    return (effSig.arrow1_sec > 0 && effSig.arrow1_dirs?.length > 0) ||
+           (effSig.arrow2_sec > 0 && effSig.arrow2_dirs?.length > 0);
+  }
+
+  function buildPhaseTimeline(effSig) {
+    const C = Math.max(25, Number(effSig.cycle || 120));
+    const y = Math.max(1, Number(effSig.yellow || 3));
     const segs = [];
     let cursor = 0;
 
@@ -199,29 +305,27 @@ window.SN_ENGINE = (() => {
       }
     }
 
-    const g = Math.max(0, Number(sig.green ?? 0));
+    const g = Math.max(0, Number(effSig.green ?? 0));
     if (g > 0) {
       pushSeg("green", ["L", "S", "R"], g);
       pushSeg("yellow", [], y);
     }
 
-    const a1Dirs = normalizeDirs(sig.arrow1_dirs);
-    const a1Sec = Math.max(0, Number(sig.arrow1_sec || 0));
+    const a1Dirs = normalizeDirs(effSig.arrow1_dirs);
+    const a1Sec = Math.max(0, Number(effSig.arrow1_sec || 0));
     if (a1Sec > 0 && a1Dirs.length > 0) {
       pushSeg("arrow", a1Dirs, a1Sec);
       pushSeg("yellow", [], y);
     }
 
-    const a2Dirs = normalizeDirs(sig.arrow2_dirs);
-    const a2Sec = Math.max(0, Number(sig.arrow2_sec || 0));
+    const a2Dirs = normalizeDirs(effSig.arrow2_dirs);
+    const a2Sec = Math.max(0, Number(effSig.arrow2_sec || 0));
     if (a2Sec > 0 && a2Dirs.length > 0) {
       pushSeg("arrow", a2Dirs, a2Sec);
       pushSeg("yellow", [], y);
     }
 
-    if (cursor < C) {
-      segs.push({ type: "red", dirs: [], start: cursor, end: C });
-    }
+    if (cursor < C) segs.push({ type: "red", dirs: [], start: cursor, end: C });
     return { C, segs };
   }
 
@@ -231,10 +335,10 @@ window.SN_ENGINE = (() => {
     return false;
   }
 
-  function getFixedState(t, sig) {
-    const { C, segs } = buildPhaseTimeline(sig);
-    const phase = ((t - sig.offset) % C + C) % C;
-    const passDir = DIR_ORDER.includes(sig.pass_dir) ? sig.pass_dir : "S";
+  function getFixedState(t, effSig) {
+    const { C, segs } = buildPhaseTimeline(effSig);
+    const phase = ((t - effSig.offset) % C + C) % C;
+    const passDir = DIR_ORDER.includes(effSig.pass_dir) ? effSig.pass_dir : "S";
 
     let cur = segs[segs.length - 1];
     for (const s of segs) {
@@ -251,124 +355,7 @@ window.SN_ENGINE = (() => {
       return {
         type: "arrow",
         passable,
-        label: `赤+${sym}`,
-        hex: passable ? "#0d9488" : "#dc2626",
-        cls: passable ? "dot-arrow" : "dot-red",
-        rem,
-        phase
-      };
-    }
-    if (cur.type === "yellow") {
-      return { type: "yellow", passable: false, label: "黄", hex: "#eab308", cls: "dot-yellow", rem, phase };
-    }
-    return { type: "red", passable: false, label: "赤", hex: "#dc2626", cls: "dot-red", rem, phase };
-  }
-
-  // 進行方向別の通過可能区間を考慮した衝撃波（待ち行列）待ち時間計算
-  function queueWaitSec(t, sig, scale) {
-    const rho = Math.min(0.85, Math.max(0.05, sig.base_rho * scale));
-    const { C, segs } = buildPhaseTimeline(sig);
-    const phase = ((t - sig.offset) % C + C) % C;
-    const passDir = DIR_ORDER.includes(sig.pass_dir) ? sig.pass_dir : "S";
-
-    // 自分の進行方向が通過できる区間一覧を抽出
-    const passIntervals = segs
-      .filter(s => canPassSegment(s, passDir))
-      .map(s => ({ start: s.start, end: s.end }));
-
-    if (!passIntervals.length) {
-      // 通過可能区間が未設定の場合は赤残り時間を返す
-      return C - phase;
-    }
-
-    // 2サイクル分へ展開して直前停止長・次回通過開始を一貫算出
-    const ext = [];
-    for (let k = -1; k <= 1; k++) {
-      for (const iv of passIntervals) {
-        ext.push({ start: iv.start + k * C, end: iv.end + k * C });
-      }
-    }
-
-    for (let i = 0; i < ext.length; i++) {
-      const iv = ext[i];
-      if (phase >= iv.start && phase < iv.end) {
-        // 通過可能区間（青または自方向矢印）に到着
-        const prevEnd = i > 0 ? ext[i - 1].end : (iv.end - C);
-        const stopLen = Math.max(0, iv.start - prevEnd);
-        const elapsedInPass = phase - iv.start;
-        return Math.max(0, stopLen * rho - elapsedInPass * (1.0 - rho));
-      }
-      if (phase < iv.start) {
-        // 停止区間（赤・黄・他方向矢印）に到着 -> 次の通過可能区間 iv.start まで待機
-        const stopStart = i > 0 ? ext[i - 1].end : (iv.end - C);
-        const remStop = iv.start - phase;
-        const elapsedStop = Math.max(0, phase - stopStart);
-        return remStop + elapsedStop * rho;
-      }
-    }
-    return 0;
-  }
-
-  function getActuatedStats(sig, scale) {
-    const key = [
-      sig.id, scale.toFixed(2), sig.detect_delay, sig.clearance,
-      sig.min_main_green, sig.max_main_green, sig.gap_threshold,
-      sig.base_arrival_rate, sig.cooldown_prob
-    ].join("|");
-    if (actuatedCache.has(key)) return actuatedCache.get(key);
-
-    const rng = mulberry32(hashStr(sig.id) ^ 0x9e3779b9);
-    const rate = Math.max(0.01, sig.base_arrival_rate * scale);
-    const cdProb = Math.min(0.95, Math.max(0, sig.cooldown_prob * scale));
-    const minG = Math.max(5, sig.min_main_green);
-    const maxG = Math.max(minG, sig.max_main_green);
-
-    function simMainGreen(startG, limitG) {
-      let t = startG;
-      while (t < limitG) {
-        const u = Math.min(0.999999, Math.max(1e-7, rng()));
-        const hw = -Math.log(1 - u) / rate;
-        if (hw > sig.gap_threshold) return Math.min(t + sig.gap_threshold, limitG);
-        t += hw;
-      }
-      return limitG;
-    }
-
-    const trials = 300;
-    const arr = new Array(trials);
-    let sum = 0;
-    for (let i = 0; i < trials; i++) {
-      let waitBeforeYellow;
-      if (rng() < cdProb) {
-        const elapsed = rng() * minG;
-        const total = simMainGreen(minG, maxG);
-        waitBeforeYellow = Math.max(sig.detect_delay, total - elapsed);
-      } else {
-        const extBudget = Math.max(0, maxG - minG);
-        waitBeforeYellow = Math.max(sig.detect_delay, simMainGreen(0, extBudget));
-      }
-      const w = waitBeforeYellow + sig.clearance;
-      arr[i] = w;
-      sum += w;
-    }
-    arr.sort((a, b) => a - b);
-    const res = { mean: sum / trials, p90: arr[Math.floor(trials * 0.9)] };
-    actuatedCache.set(key, res);
-    return res;
-  }
-
-  function hasAnyArrow(sig) {
-    return (sig.arrow1_sec > 0 && sig.arrow1_dirs?.length > 0) ||
-           (sig.arrow2_sec > 0 && sig.arrow2_dirs?.length > 0);
-  }
-
-  function evaluateSignal(nowSec, arriveT, sig, scale) {
-    if (sig.mode === "actuated") {
-      const st = getActuatedStats(sig, scale);
-      return {
-        isActuated: true,
-        mapColor: "#9333ea",
-        nowText: `半感応(平均${Math.round(st.mean)}s)`,
+        label: `赤+${sym}`, hex: passable ? "#0d9488" : "#dc2626", cls: passable ? "dot-arrow" : "dot-red", rem, phase }; } if (cur.type === "yellow") { return { type: "yellow", passable: false, label: "黄", hex: "#eab308", cls: "dot-yellow", rem, phase }; } return { type: "red", passable: false, label: "赤", hex: "#dc2626", cls: "dot-red", rem, phase }; }  function queueWaitSec(t, effSig, scale) { const rho = Math.min(0.85, Math.max(0.05, effSig.base_rho * scale)); const { C, segs } = buildPhaseTimeline(effSig); const phase = ((t - effSig.offset) \% C + C) \% C; const passDir = DIR_ORDER.includes(effSig.pass_dir) ? effSig.pass_dir : "S";  const passIntervals = segs .filter(s => canPassSegment(s, passDir)) .map(s => ({ start: s.start, end: s.end }));  if (!passIntervals.length) return C - phase;  const ext = []; for (let k = -1; k <= 1; k++) { for (const iv of passIntervals) ext.push({ start: iv.start + k * C, end: iv.end + k * C }); }  for (let i = 0; i < ext.length; i++) { const iv = ext[i]; if (phase >= iv.start && phase < iv.end) { const prevEnd = i > 0 ? ext[i - 1].end : (iv.end - C); const stopLen = Math.max(0, iv.start - prevEnd); return Math.max(0, stopLen * rho - (phase - iv.start) * (1.0 - rho)); } if (phase < iv.start) { const stopStart = i > 0 ? ext[i - 1].end : (iv.end - C); return (iv.start - phase) + Math.max(0, phase - stopStart) * rho; } } return 0; }  function getActuatedStats(sig, scale) { const key = [ sig.id, scale.toFixed(2), sig.detect_delay, sig.clearance, sig.min_main_green, sig.max_main_green, sig.gap_threshold, sig.base_arrival_rate, sig.cooldown_prob ].join("\vert{}"); if (actuatedCache.has(key)) return actuatedCache.get(key);  const rng = mulberry32(hashStr(sig.id) ^ 0x9e3779b9); const rate = Math.max(0.01, sig.base_arrival_rate * scale); const cdProb = Math.min(0.95, Math.max(0, sig.cooldown_prob * scale)); const minG = Math.max(5, sig.min_main_green); const maxG = Math.max(minG, sig.max_main_green);  function simMainGreen(startG, limitG) { let t = startG; while (t < limitG) { const u = Math.min(0.999999, Math.max(1e-7, rng())); const hw = -Math.log(1 - u) / rate; if (hw > sig.gap_threshold) return Math.min(t + sig.gap_threshold, limitG); t += hw; } return limitG; }  const trials = 300; const arr = new Array(trials); let sum = 0; for (let i = 0; i < trials; i++) { let waitBeforeYellow; if (rng() < cdProb) { const elapsed = rng() * minG; const total = simMainGreen(minG, maxG); waitBeforeYellow = Math.max(sig.detect_delay, total - elapsed); } else { const extBudget = Math.max(0, maxG - minG); waitBeforeYellow = Math.max(sig.detect_delay, simMainGreen(0, extBudget)); } const w = waitBeforeYellow + sig.clearance; arr[i] = w; sum += w; } arr.sort((a, b) => a - b); const res = { mean: sum / trials, p90: arr[Math.floor(trials * 0.9)] }; actuatedCache.set(key, res); return res; }  function evaluateSignal(nowSec, arriveT, sig, scale, slotOrDate = new Date()) { if (sig.mode === "actuated") { const st = getActuatedStats(sig, scale); return { isActuated: true, eff: sig, mapColor: "#9333ea", nowText: `半感応(平均${Math.round(st.mean)}s)`,
         nowCls: "dot-actuated",
         arrText: "半感応",
         arrCls: "dot-actuated",
@@ -376,22 +363,22 @@ window.SN_ENGINE = (() => {
         p90Sec: st.p90
       };
     }
-    const nowSt = getFixedState(nowSec, sig);
-    const arrSt = getFixedState(arriveT, sig);
-    const waitSec = queueWaitSec(arriveT, sig, scale);
+
+    const eff = resolveSignalProfile(sig, slotOrDate);
+    const nowSt = getFixedState(nowSec, eff);
+    const arrSt = getFixedState(arriveT, eff);
+    const waitSec = queueWaitSec(arriveT, eff, scale);
 
     let arrText = arrSt.label;
     let arrCls = arrSt.cls;
     if (arrSt.passable && waitSec >= 3) {
-      arrText = `${arrSt.label}(列待)`;
-      arrCls = "dot-queue";
-    } else if (arrSt.type === "arrow" && !arrSt.passable) {
-      arrText = `${arrSt.label}(停)`;
+      arrText = `${arrSt.label}(列待)`; arrCls = "dot-queue"; } else if (arrSt.type === "arrow" && !arrSt.passable) { arrText = `${arrSt.label}(停)`;
       arrCls = "dot-red";
     }
 
     return {
       isActuated: false,
+      eff,
       mapColor: nowSt.hex,
       nowText: `${nowSt.label}(残${Math.ceil(nowSt.rem)}s)`,
       nowCls: nowSt.cls,
@@ -404,11 +391,17 @@ window.SN_ENGINE = (() => {
 
   return {
     DEFAULTS,
+    TIME_SLOTS,
+    SLOT_IDS,
     DIR_ORDER,
     DIR_SYMBOL,
     DIR_LABEL,
+    getSignalTimeSlot,
+    getSlotMeta,
     normalizeDirs,
     formatDirs,
+    resolveSignalProfile,
+    countSavedSlots,
     hasAnyArrow,
     haversineMeters,
     pointToSegmentMetrics,
